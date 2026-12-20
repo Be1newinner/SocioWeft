@@ -160,6 +160,7 @@ MCP.
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
    | `CRON_SECRET` | Optional: protects `/api/automation-cron`, which sends follow-ups and queued DMs |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
+   | `ANTHROPIC_API_KEY` | Optional: an Anthropic API key (Claude Console, API keys); turns on the scheduler's caption helper. Without it the helper is hidden |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
 
@@ -206,6 +207,32 @@ Two pages for each account's connected Instagram, under Automation:
   a private note; the conversation list filters by status and tag, and marks
   what's unread since it was last opened (comments since the last visit are
   marked new).
+
+**Best times and caption helper.** Inside the scheduler form:
+
+- **Suggest best times** reads the account's last 50 posts and reels with
+  their reach and interactions (or likes and comments, without the insights
+  permission), scores each against the account's typical post, and groups
+  them into 3-hour blocks per weekday on the clock of the form's time zone.
+  A block with few posts is pulled toward the average, so one lucky post
+  doesn't win. It shows the top three blocks (each with a button that puts
+  the next such time in the form), a weekday-by-time heat map, and the best
+  day and time of day. It needs at least 8 posts and no extra setup
+  (`src/automation/bestTimes.ts`, `src/automation/postStats.ts`).
+- **Caption helper** (only when the server has `ANTHROPIC_API_KEY`): from a
+  short description of the post and a tone, Claude (`claude-opus-5-5`)
+  drafts three captions with 5 to 15 hashtags each, in the voice of the
+  account's eight best-performing past captions, or improves the caption
+  already typed. "Use this caption" puts a draft in the caption box to edit.
+  Limited to 20 drafts an hour and 60 a day per account; each draft is
+  billed to the key's Anthropic account (`src/automation/captionAssist.ts`).
+  The request has server-side fallbacks on, so if Claude declines a brief
+  for safety reasons the API retries it on another model.
+
+Both are buttons in the form that send it back to the server
+(`/automation/instagram/scheduler/assist`) and return the page with the form
+as it was plus the result; neither saves or posts anything. A post still goes
+out only when Schedule or Publish now is pressed.
 
 **Media links.** Instagram downloads each photo or video itself, so the
 scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary)
@@ -494,4 +521,5 @@ to the OAuth client.
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `src/automation/postStats.ts`, `bestTimes.ts`, `captionAssist.ts`; `src/dashboard/schedulerAssist.ts`, `schedulerAssistPages.ts` | The scheduler's best posting times and Claude caption helper |
 | `src/local.ts` | Plain Node server for local runs or a VPS |

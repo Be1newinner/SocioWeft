@@ -8,7 +8,7 @@
   "functions": {
     "api/cron/publish.ts": { "maxDuration": 60 },
     "api/mcp.ts": { "maxDuration": 60 },
-    "api/dashboard.ts": { "maxDuration": 15 },
+    "api/dashboard.ts": { "maxDuration": 60 },
     "api/meta-webhook.ts": { "maxDuration": 60 },
     "api/automation-cron.ts": { "maxDuration": 60 }
   }
