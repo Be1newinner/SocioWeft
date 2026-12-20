@@ -9,6 +9,7 @@ import {
   bingDate,
   callBing,
   crawlIssueNames,
+  sendBing,
   linkingDomains,
   readLinkCounts,
   readUrlLinks,
@@ -22,7 +23,7 @@ import { readSeoConfig, type SeoConfig } from "./seo/config.js";
 import { defaultHttp, type SeoHttp } from "./seo/http.js";
 import { CLARITY_DIMENSION_NAMES, CLARITY_SETUP, fetchClarity, readClarity } from "./seo/clarity.js";
 import { checkKeyFile, INDEXNOW_ENDPOINT, keyLocation, siteUrls, submitIndexNow } from "./seo/indexnow.js";
-import { runPageSpeed, type Strategy } from "./seo/pagespeed.js";
+import { queryCrux, runPageSpeed, type Strategy } from "./seo/pagespeed.js";
 
 export interface SeoDeps {
   config: SeoConfig;
@@ -87,10 +88,10 @@ export function registerSeoTools(server: McpServer, api: ExternalGate, deps: Seo
 
   // ---------- Bing Webmaster Tools ----------
   // OAuth is the default sign-in; the API key is used when OAuth isn't set up, or when Bing refuses the OAuth sign-in.
-  const bing = <T extends object>(params: Record<string, unknown>, run: (signIn: BingSignIn) => Promise<T>) => {
+  const bing = <T extends object>(params: Record<string, unknown>, run: (signIn: BingSignIn) => Promise<T>, outcome: ExternalCallEntry["outcome"] = "read") => {
     const { bingOAuth, bingKey, bingOAuthMissing } = config;
     if (!bingOAuth && !bingKey) throw new Error(bingOAuthMissing.length ? `Bing OAuth is only partly set up: ${bingOAuthMissing.join(", ")} missing. ${BING_SETUP}` : BING_SETUP);
-    return call({ resource: "bing", target: config.bingSiteUrl, params, outcome: "read" }, async () => {
+    return call({ resource: "bing", target: config.bingSiteUrl, params, outcome }, async () => {
       if (bingOAuth) {
         try {
           return { ...(await run({ kind: "oauth", creds: bingOAuth })), bing_sign_in: "oauth" };
@@ -268,6 +269,202 @@ export function registerSeoTools(server: McpServer, api: ExternalGate, deps: Seo
         };
       }),
     ),
+  );
+
+  server.registerTool(
+    "bing_url_info",
+    {
+      title: "One page in Bing's index",
+      description:
+        "What Bing knows of one page of the site: when it was discovered and last crawled, the HTTP status Bing got, size, inbound anchor count, whether it is indexed as a page, how many child URLs it has, " +
+        "and its Bing clicks and impressions. Give a full URL or a path such as /services/saas-development.",
+      inputSchema: { url: z.string().trim().min(1).max(2000) },
+      annotations: OUTSIDE_READ,
+    },
+    guard(async (a) =>
+      bing(a, async (signIn) => {
+        const origin = new URL(config.bingSiteUrl).origin;
+        const url = /^https?:\/\//i.test(a.url) ? a.url : `${origin}${a.url.startsWith("/") ? "" : "/"}${a.url}`;
+        const [info, traffic] = await Promise.all([
+          callBing(http, signIn, "GetUrlInfo", { ...site, url }),
+          callBing(http, signIn, "GetUrlTrafficInfo", { ...site, url }).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) })),
+        ]);
+        return { site: config.bingSiteUrl, url, index: withPlainDates(info), traffic: withPlainDates(traffic) };
+      }),
+    ),
+  );
+
+  server.registerTool(
+    "bing_query_details",
+    {
+      title: "Bing: pages for a query, or queries for a page",
+      description:
+        "Drills into Bing search data: with query, the site's pages that showed for that search; with page (a full URL), the searches that page showed for. Clicks, impressions, CTR and Bing's positions over the last `days`.",
+      inputSchema: {
+        query: z.string().trim().min(1).max(200).optional(),
+        page: z.string().url().max(2000).optional(),
+        days: z.number().int().min(7).max(180).default(90),
+        limit: z.number().int().min(1).max(1000).default(50),
+      },
+      annotations: OUTSIDE_READ,
+    },
+    guard(async (a) => {
+      if (!!a.query === !!a.page) throw new Error("Give query or page, one of them.");
+      return bing(a, async (signIn) => {
+        const since = new Date(http.now() - a.days * 86_400_000).toISOString().slice(0, 10);
+        const raw = (a.query
+          ? await callBing(http, signIn, "GetQueryPageStats", { ...site, query: a.query })
+          : await callBing(http, signIn, "GetPageQueryStats", { ...site, page: a.page! })) as Record<string, unknown>[];
+        const rows = aggregateSearchRows(raw ?? [], since);
+        return {
+          site: config.bingSiteUrl,
+          since,
+          ...(a.query ? { query: a.query } : { page: a.page }),
+          row_count: rows.length,
+          rows: rows.slice(0, a.limit).map(({ key, ...r }) => ({ [a.query ? "page" : "query"]: key, ...r })),
+        };
+      });
+    }),
+  );
+
+  server.registerTool(
+    "bing_keyword_research",
+    {
+      title: "Bing keyword research (free)",
+      description:
+        "Free keyword data from Bing: weekly Bing search impressions for a keyword (exact and broad match) and related keywords with their impressions, for a country and language. " +
+        "Bing's numbers, not Google's, but costless; try it before the paid keyword_volume and keyword_ideas.",
+      inputSchema: {
+        keyword: z.string().trim().min(1).max(100),
+        country: z.string().regex(/^[a-z]{2}$/i).default("in").describe("Two-letter country code, e.g. in, us, gb"),
+        language: z.string().regex(/^[a-z]{2}(-[A-Z]{2})?$/).default("en-US"),
+        days: z.number().int().min(7).max(180).default(90),
+        limit: z.number().int().min(1).max(200).default(50),
+      },
+      annotations: OUTSIDE_READ,
+    },
+    guard(async (a) =>
+      bing(a, async (signIn) => {
+        const end = new Date(http.now()).toISOString().slice(0, 10);
+        const start = new Date(http.now() - a.days * 86_400_000).toISOString().slice(0, 10);
+        const params = { q: a.keyword, country: a.country.toLowerCase(), language: a.language };
+        const [stats, related] = await Promise.all([
+          callBing(http, signIn, "GetKeywordStats", params),
+          callBing(http, signIn, "GetRelatedKeywords", { ...params, startDate: start, endDate: end }),
+        ]);
+        const rel = ((withPlainDates(related ?? []) as Record<string, unknown>[]) ?? [])
+          .map((r) => ({ keyword: String(r.Query ?? ""), impressions: Number(r.Impressions) || 0, broad_impressions: Number(r.BroadImpressions) || 0 }))
+          .filter((r) => r.keyword)
+          .sort((x, y) => y.impressions - x.impressions);
+        return { keyword: a.keyword, country: params.country, language: a.language, weekly: withPlainDates(stats ?? []), related: rel.slice(0, a.limit) };
+      }),
+    ),
+  );
+
+  server.registerTool(
+    "bing_sitemaps",
+    {
+      title: "Sitemaps Bing reads",
+      description: "The sitemaps and feeds submitted to Bing for the site, with status, when Bing last crawled each, and how many URLs it found.",
+      inputSchema: {},
+      annotations: OUTSIDE_READ,
+    },
+    guard(async () => bing({}, async (signIn) => ({ site: config.bingSiteUrl, sitemaps: withPlainDates((await callBing(http, signIn, "GetFeeds", site)) ?? []) }))),
+  );
+
+  server.registerTool(
+    "bing_site_settings",
+    {
+      title: "Bing crawl settings for the site",
+      description: "How Bing is set to crawl the site: crawl rate settings, URLs blocked from Bing's results, and URL parameters Bing is told to ignore. Read only.",
+      inputSchema: {},
+      annotations: OUTSIDE_READ,
+    },
+    guard(async () =>
+      bing({}, async (signIn) => {
+        const safe = (p: Promise<unknown>) => p.then(withPlainDates).catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+        const [crawl, blocked, parameters] = await Promise.all([
+          safe(callBing(http, signIn, "GetCrawlSettings", site)),
+          safe(callBing(http, signIn, "GetBlockedUrls", site)),
+          safe(callBing(http, signIn, "GetQueryParameters", site)),
+        ]);
+        return { site: config.bingSiteUrl, crawl_settings: crawl, blocked_urls: blocked, ignored_parameters: parameters };
+      }),
+    ),
+  );
+
+  server.registerTool(
+    "bing_submit_urls",
+    {
+      title: "Submit pages to Bing for crawling",
+      description:
+        "Asks Bing to crawl new or changed pages of the site through Bing Webmaster Tools' URL submission (a daily quota per site, often 100 or more). IndexNow (indexnow_submit) does the same for several engines. " +
+        "dry_run: true (the default) checks the URLs and shows the remaining quota; send dry_run: false only once the user agrees.",
+      inputSchema: { urls: z.array(z.string().min(1).max(2000)).min(1).max(500), dry_run: z.boolean().default(true) },
+      annotations: OUTSIDE_SEND,
+    },
+    guard(async (a) => {
+      const { urls, refused } = siteUrls(config, a.urls);
+      if (!urls.length) throw new Error(`None of the URLs can be sent: ${refused.map((r) => `${r.url} (${r.reason})`).join(", ")}`);
+      const params = { urls, dry_run: a.dry_run };
+      if (a.dry_run) {
+        return bing(params, async (signIn) => ({
+          dry_run: true,
+          site: config.bingSiteUrl,
+          urls,
+          refused,
+          quota: withPlainDates(await callBing(http, signIn, "GetUrlSubmissionQuota", site)),
+          next: "Call again with dry_run: false to submit these URLs.",
+        }), "dry_run");
+      }
+      return bing(params, async (signIn) => {
+        await sendBing(http, signIn, "SubmitUrlBatch", { siteUrl: config.bingSiteUrl, urlList: urls });
+        return { submitted: true, site: config.bingSiteUrl, urls, refused };
+      }, "applied");
+    }),
+  );
+
+  server.registerTool(
+    "bing_submit_sitemap",
+    {
+      title: "Submit a sitemap to Bing",
+      description: "Adds (or resubmits) a sitemap of the site in Bing Webmaster Tools. dry_run: true (the default) only checks the address; send dry_run: false only once the user agrees.",
+      inputSchema: { sitemap_url: z.string().min(1).max(2000).describe("Full URL or a path such as /sitemap.xml"), dry_run: z.boolean().default(true) },
+      annotations: OUTSIDE_SEND,
+    },
+    guard(async (a) => {
+      const { urls, refused } = siteUrls(config, [a.sitemap_url]);
+      if (!urls.length) throw new Error(`That sitemap can't be sent: ${refused.map((r) => r.reason).join(", ")}.`);
+      const feedUrl = urls[0];
+      if (a.dry_run) return bing({ sitemap_url: feedUrl, dry_run: true }, async () => ({ dry_run: true, site: config.bingSiteUrl, would_submit: feedUrl, next: "Call again with dry_run: false to submit it." }), "dry_run");
+      return bing({ sitemap_url: feedUrl, dry_run: false }, async (signIn) => {
+        await sendBing(http, signIn, "SubmitFeed", { siteUrl: config.bingSiteUrl, feedUrl });
+        return { submitted: true, site: config.bingSiteUrl, sitemap: feedUrl };
+      }, "applied");
+    }),
+  );
+
+  // ---------- Chrome UX Report ----------
+  server.registerTool(
+    "crux_history",
+    {
+      title: "Core Web Vitals history (Chrome UX Report)",
+      description:
+        "Real-user Core Web Vitals over time from Google's Chrome UX Report: the 75th percentile of LCP, INP, CLS, FCP and TTFB for each of the last 25 weekly 28-day periods (or only the latest with history: false), " +
+        "for one page (url) or the whole site (origin), on phones, desktops or all. Needs the account's Google API key (Connections > PageSpeed) with the Chrome UX Report API enabled on it. " +
+        "Null when the page has too few Chrome visitors.",
+      inputSchema: {
+        url: z.string().url().max(2000).optional().describe("One page; leave out for the whole site"),
+        form_factor: z.enum(["PHONE", "DESKTOP", "ALL"]).default("PHONE"),
+        history: z.boolean().default(true),
+      },
+      annotations: OUTSIDE_READ,
+    },
+    guard(async (a) => {
+      if (!config.pagespeedKey) throw new Error("The Chrome UX Report needs a Google API key. On the settings page, Connections > PageSpeed, add a key with the Chrome UX Report API enabled in its Google Cloud project.");
+      const target = a.url ?? config.siteOrigin;
+      return call({ resource: "pagespeed", target, params: a, outcome: "read" }, () => queryCrux(http, config.pagespeedKey!, { url: a.url, origin: a.url ? undefined : config.siteOrigin, formFactor: a.form_factor, history: a.history }));
+    }),
   );
 
   // ---------- IndexNow ----------

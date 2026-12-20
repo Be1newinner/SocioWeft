@@ -233,7 +233,7 @@ function authShell(title: string, inner: string): string {
       <h1>Your search, analytics and Instagram, inside Claude.</h1>
       <p>Connect Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed and Instagram once. Claude then uses them with your own token, on your own accounts. Anything that changes something waits for your yes. <a href="/about" style="color:inherit">What it does</a></p>
       ${DIAGRAM}</aside>
-    <main class="pane"><div class="form-card">${inner}</div></main></div>`,
+    <main class="pane"><div class="form-card">${inner}<p class="small soft"><a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/contact">Contact</a></p></div></main></div>`,
   );
 }
 
@@ -605,6 +605,6 @@ export function homePage(v: HomeView): string {
   return page(
     APP,
     `${mast}<main class="wrap work">${alert("ok", v.notice)}${alert("error", v.error)}${stepsBox}${websiteSection}${tokensSection}${connectionsSection(list)}${logSection}${accountSection}
-      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO and Instagram, in Claude. <a href="/about">What Shipsar MCP does</a>.</p></main>`,
+      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></main>`,
   );
 }

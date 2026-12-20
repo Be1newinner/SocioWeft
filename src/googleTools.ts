@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { ExternalGate, GoogleReadEntry } from "./gate.js";
-import { GA_DATE, GA_MATCH_TYPES, listFields, runRealtime, runReport } from "./google/analytics.js";
+import { checkCompatibility, GA_DATE, GA_MATCH_TYPES, listFields, listProperties, propertyDetails, runFunnel, runPivot, runRealtime, runReport } from "./google/analytics.js";
 import type { GoogleClient } from "./google/auth.js";
 import type { GoogleConfig } from "./google/config.js";
 import { searchConsoleRange } from "./google/dates.js";
@@ -135,6 +135,36 @@ export function registerGoogleTools(server: McpServer, api: ExternalGate, google
     }),
   );
 
+  server.registerTool(
+    "gsc_inspect_urls",
+    {
+      title: "Inspect several URLs in Search Console",
+      description:
+        "Index status for up to 20 pages at once (indexed or not, Google's canonical, last crawl, coverage state), one row per page. Each page counts against Google's 2,000 inspections a day per property.",
+      inputSchema: { urls: z.array(z.string().url().max(2000)).min(1).max(20), site: z.enum(sites as [string, ...string[]]).optional() },
+      annotations: GOOGLE_READ,
+    },
+    guard(async (a) => {
+      const target = a.site ?? sites.find((s) => urlBelongsTo(a.urls[0], s));
+      if (!target) throw new Error(`${a.urls[0]} isn't a page of ${sites.join(" or ")}.`);
+      const outside = a.urls.filter((u) => !urlBelongsTo(u, target));
+      if (outside.length) throw new Error(`Not pages of ${target}: ${outside.join(", ")}.`);
+      return gsc(target, { urls: a.urls }, async (c) => {
+        const rows = [];
+        for (const url of a.urls) {
+          const r = (await inspectUrl(c, target, url).catch((e: unknown) => ({ url, error: e instanceof Error ? e.message : String(e) }))) as Record<string, any>;
+          const idx = r.indexStatusResult ?? {};
+          rows.push(
+            r.error
+              ? { url, error: r.error }
+              : { url, verdict: idx.verdict ?? null, coverage: idx.coverageState ?? null, indexing: idx.indexingState ?? null, last_crawl: idx.lastCrawlTime ?? null, google_canonical: idx.googleCanonical ?? null, user_canonical: idx.userCanonical ?? null, robots: idx.robotsTxtState ?? null, page_fetch: idx.pageFetchState ?? null },
+          );
+        }
+        return { site: target, inspected: rows.length, pages: rows };
+      });
+    }),
+  );
+
   // ---------- Google Analytics 4 ----------
   const filters = z
     .array(
@@ -233,5 +263,93 @@ export function registerGoogleTools(server: McpServer, api: ExternalGate, google
       annotations: GOOGLE_READ,
     },
     guard(async (a) => ga(a, (c, id) => listFields(c, id, a.q, a.kind))),
+  );
+  // ---------- More GA4: pivots, funnels, compatibility, properties ----------
+  server.registerTool(
+    "ga_pivot_report",
+    {
+      title: "Google Analytics pivot table",
+      description:
+        "A GA4 pivot table: rows split by some dimensions and columns by others (e.g. rows landingPage, columns deviceCategory, metric sessions), like a spreadsheet pivot. " +
+        "Rows are ordered by the first metric. Dates take YYYY-MM-DD, today, yesterday or NdaysAgo.",
+      inputSchema: {
+        start_date: gaDate.default("28daysAgo"),
+        end_date: gaDate.default("yesterday"),
+        row_dimensions: z.array(fieldName).min(1).max(3),
+        column_dimensions: z.array(fieldName).min(1).max(2),
+        metrics: z.array(fieldName).min(1).max(5).default(["sessions"]),
+        filters,
+        row_limit: z.number().int().min(1).max(1000).default(25),
+        column_limit: z.number().int().min(1).max(50).default(10),
+      },
+      annotations: GOOGLE_READ,
+    },
+    guard(async (a) =>
+      ga(a, (c, id) =>
+        runPivot(c, id, {
+          dateRanges: [{ startDate: a.start_date, endDate: a.end_date }],
+          rows: a.row_dimensions,
+          columns: a.column_dimensions,
+          metrics: a.metrics,
+          filters: a.filters,
+          rowLimit: a.row_limit,
+          columnLimit: a.column_limit,
+        }),
+      ),
+    ),
+  );
+  server.registerTool(
+    "ga_funnel_report",
+    {
+      title: "Google Analytics funnel",
+      description:
+        "How many users reach each step of a funnel and where they drop off: steps are events (event_name, e.g. form_start, generate_lead) or pages (page_path, e.g. /contact), in order. " +
+        "A closed funnel (the default) counts users only from step 1; an open one lets them join at any step. Optionally split by one dimension (e.g. deviceCategory). Uses GA's funnel API, which Google still marks alpha.",
+      inputSchema: {
+        start_date: gaDate.default("28daysAgo"),
+        end_date: gaDate.default("yesterday"),
+        steps: z
+          .array(z.object({ name: z.string().min(1).max(100), event_name: fieldName.optional(), page_path: z.string().min(1).max(500).optional(), match: z.enum(GA_MATCH_TYPES).default("BEGINS_WITH") }).refine((s) => !!s.event_name !== !!s.page_path, "Each step has an event_name or a page_path"))
+          .min(2)
+          .max(10),
+        open_funnel: z.boolean().default(false),
+        breakdown: fieldName.optional(),
+      },
+      annotations: GOOGLE_READ,
+    },
+    guard(async (a) => ga(a, (c, id) => runFunnel(c, id, { dateRanges: [{ startDate: a.start_date, endDate: a.end_date }], steps: a.steps, open: a.open_funnel, breakdown: a.breakdown }))),
+  );
+  server.registerTool(
+    "ga_check_compatibility",
+    {
+      title: "Check GA4 dimensions and metrics go together",
+      description: "Before a report, checks whether the given dimensions and metrics can be used together in this property, and names the ones that can't.",
+      inputSchema: { dimensions: z.array(fieldName).max(9).default([]), metrics: z.array(fieldName).max(10).default([]) },
+      annotations: GOOGLE_READ,
+    },
+    guard(async (a) => ga(a, (c, id) => checkCompatibility(c, id, a.dimensions, a.metrics))),
+  );
+  server.registerTool(
+    "ga_list_properties",
+    {
+      title: "Google Analytics accounts and properties",
+      description:
+        "Every GA4 account and property the connected Google account can read, with the numeric property ids (the one to enter on the settings page). Uses the Google Analytics Admin API, which must be enabled in the app's Google Cloud project.",
+      inputSchema: {},
+      annotations: GOOGLE_READ,
+    },
+    guard(async () => read("searchConsole", { resource: "analytics", target: "accounts", params: {} }, (c) => listProperties(c))),
+  );
+  server.registerTool(
+    "ga_property_details",
+    {
+      title: "Google Analytics property settings",
+      description:
+        "The connected GA4 property's settings: name, time zone, currency and industry, its data streams (web URLs and measurement ids), which events are key events, and its custom dimensions and metrics. " +
+        "Uses the Google Analytics Admin API (enabled in the app's Google Cloud project). Read only.",
+      inputSchema: {},
+      annotations: GOOGLE_READ,
+    },
+    guard(async () => ga({}, (c, id) => propertyDetails(c, id))),
   );
 }

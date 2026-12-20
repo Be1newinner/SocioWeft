@@ -23,6 +23,12 @@ export interface DashboardConfig {
   allowUrlTokens?: boolean;
   /** True when cookies must be Secure (anything but plain http://). */
   secureCookies: boolean;
+  /** Where the contact form's messages go (CONTACT_EMAIL, default info@shipsar.com). */
+  contactEmail?: string;
+  /** The operator named on the privacy, terms and data deletion pages (LEGAL_NAME, default Shipsar). */
+  legalName?: string;
+  /** The operator's registered address on those pages (LEGAL_ADDRESS), shown when set. */
+  legalAddress?: string | null;
 }
 
 export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): DashboardConfig {
@@ -38,6 +44,9 @@ export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
     meta: appId && appSecret && configId ? { appId, appSecret, configId } : null,
     allowUrlTokens: env.ALLOW_URL_TOKENS?.trim().toLowerCase() !== "false",
     secureCookies: !publicUrl?.startsWith("http://"),
+    contactEmail: env.CONTACT_EMAIL?.trim() || "info@shipsar.com",
+    legalName: env.LEGAL_NAME?.trim() || "Shipsar",
+    legalAddress: env.LEGAL_ADDRESS?.trim() || null,
   };
 }
 

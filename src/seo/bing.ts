@@ -22,7 +22,30 @@ export class BingApiError extends Error {
 }
 
 /** Read-only Bing Webmaster API methods these tools may call. */
-export const BING_METHODS = ["GetQueryStats", "GetPageStats", "GetRankAndTrafficStats", "GetCrawlIssues", "GetCrawlStats", "GetUrlSubmissionQuota", "GetUserSites", "GetLinkCounts", "GetUrlLinks"] as const;
+export const BING_METHODS = [
+  "GetQueryStats",
+  "GetPageStats",
+  "GetRankAndTrafficStats",
+  "GetCrawlIssues",
+  "GetCrawlStats",
+  "GetUrlSubmissionQuota",
+  "GetUserSites",
+  "GetLinkCounts",
+  "GetUrlLinks",
+  "GetUrlInfo",
+  "GetUrlTrafficInfo",
+  "GetQueryPageStats",
+  "GetPageQueryStats",
+  "GetKeywordStats",
+  "GetRelatedKeywords",
+  "GetFeeds",
+  "GetCrawlSettings",
+  "GetBlockedUrls",
+  "GetQueryParameters",
+] as const;
+/** Bing Webmaster methods that send something (each tool dry-runs first). */
+export const BING_SEND_METHODS = ["SubmitUrlBatch", "SubmitFeed"] as const;
+export type BingSendMethod = (typeof BING_SEND_METHODS)[number];
 export type BingMethod = (typeof BING_METHODS)[number];
 
 type Json = Record<string, any>;
@@ -55,6 +78,16 @@ export function bingDate(value: unknown): string | null {
 /** Calls one read-only Bing Webmaster method. No key or token is ever shown back. */
 export async function callBing(http: SeoHttp, signIn: BingSignIn, method: BingMethod, params: Record<string, string> = {}): Promise<unknown> {
   if (!BING_METHODS.includes(method)) throw new Error(`${method} isn't one of the read-only Bing methods.`);
+  return bingRequest(http, signIn, method, params);
+}
+
+/** Sends to Bing (URL or sitemap submission) as a JSON POST. */
+export async function sendBing(http: SeoHttp, signIn: BingSignIn, method: BingSendMethod, body: Record<string, unknown>): Promise<unknown> {
+  if (!BING_SEND_METHODS.includes(method)) throw new Error(`${method} isn't one of the Bing methods these tools may send.`);
+  return bingRequest(http, signIn, method, {}, body);
+}
+
+async function bingRequest(http: SeoHttp, signIn: BingSignIn, method: string, params: Record<string, string>, body?: Record<string, unknown>): Promise<unknown> {
   const oauth = signIn.kind === "oauth";
   const secrets = oauth ? [signIn.creds.clientSecret, signIn.creds.refreshToken] : [signIn.key];
   const url = new URL(`${oauth ? BING_OAUTH_API : BING_API}/${method}`);
@@ -65,7 +98,8 @@ export async function callBing(http: SeoHttp, signIn: BingSignIn, method: BingMe
     headers.authorization = `Bearer ${token}`;
   } else url.searchParams.set("apikey", signIn.key);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
-  const res = await http.fetch(url.toString(), { headers, signal: AbortSignal.timeout(25_000) });
+  if (body) headers["content-type"] = "application/json; charset=utf-8";
+  const res = await http.fetch(url.toString(), { method: body ? "POST" : "GET", headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(25_000) });
   const { json, text } = await readJson(res);
   if (!res.ok || json === undefined) {
     const err = json as Json | undefined;

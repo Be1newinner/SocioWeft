@@ -28,6 +28,7 @@ import {
   type GoogleFlow,
 } from "./auth.js";
 import { landingPage } from "./landing.js";
+import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
 
 /**
@@ -317,6 +318,36 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // The public landing page: /about always, and / for visitors who aren't signed in.
   const landing = () => html(res, 200, landingPage({ origin: base, signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])) }));
   if (route === "about" && method === "GET") return landing();
+
+  // Public pages: privacy, terms, data deletion (Meta's data deletion instructions URL) and the contact form.
+  const legal: LegalOpts = {
+    origin: base,
+    legalName: config.legalName ?? "Shipsar",
+    legalAddress: config.legalAddress,
+    contactEmail: config.contactEmail ?? DEFAULT_CONTACT_EMAIL,
+    signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])),
+  };
+  if (route === "privacy" && method === "GET") return html(res, 200, privacyPage(legal));
+  if (route === "terms" && method === "GET") return html(res, 200, termsPage(legal));
+  if (route === "data-deletion" && method === "GET") return html(res, 200, dataDeletionPage(legal));
+  if (route === "contact" && method === "GET") return html(res, 200, contactPage(legal, { canSend: Boolean(mailer), sent: query.get("n") === "sent" }));
+  if (route === "contact" && method === "POST") {
+    const got = readContact(f);
+    const values = { message: f.message, email: f.email, phone: f.phone };
+    if (!got.ok) return got.spam ? redirect(res, "/contact?n=sent") : html(res, 400, contactPage(legal, { canSend: Boolean(mailer), error: got.error, values }));
+    if (!mailer) return html(res, 503, contactPage(legal, { canSend: false, values }));
+    if (!(await store.underLimit(`contact:ip:${ip}`, 5, 3600)) || !(await store.underLimit(`contact:email:${got.email}`, 3, 3600))) {
+      return html(res, 429, contactPage(legal, { canSend: true, error: "Too many messages. Wait an hour and try again, or email us.", values }));
+    }
+    const text = `New message from the Shipsar MCP contact form.\n\nFrom: ${got.email}\nPhone: ${got.phone ?? "not given"}\nSent: ${new Date().toISOString()}\n\n${got.message}\n\nReply to this email to answer ${got.email}.`;
+    try {
+      await mailer.send(legal.contactEmail, `Shipsar MCP contact: ${got.email}`, text, { replyTo: got.email });
+    } catch (e) {
+      console.error("Could not send a contact message:", e);
+      return html(res, 502, contactPage(legal, { canSend: true, error: `The message couldn't be sent just now. Please try again, or email ${legal.contactEmail}.`, values }));
+    }
+    return redirect(res, "/contact?n=sent");
+  }
   if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
 
   // ---------- Signed in ----------
