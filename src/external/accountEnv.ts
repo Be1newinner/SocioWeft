@@ -2,6 +2,8 @@ import { readDataForSeoConfig, type DataForSeoConfig } from "../dataforseo/clien
 import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { readGoogleConfig } from "../google/config.js";
 import type { GoogleDeps } from "../googleTools.js";
+import { GraphClient, type MetaApp } from "../instagram/graph.js";
+import type { InstagramDeps } from "../instagramTools.js";
 import { readSeoConfig, type SeoConfig } from "../seo/config.js";
 import type { Connections } from "./store.js";
 
@@ -60,4 +62,20 @@ export function accountToolConfig(c: Connections, googleApp: { clientId: string;
     seo: readSeoConfig(env),
     dataforseo: readDataForSeoConfig(env),
   };
+}
+
+/** The ig_* tools' settings for one account: its own token and chosen Instagram account, or why they can't run. */
+export function instagramDeps(c: Connections, meta: MetaApp | null, now = Date.now()): InstagramDeps {
+  const ig = c.instagram;
+  if (!ig) {
+    return {
+      problem: meta
+        ? "Instagram isn't connected for this account. On the external MCP's settings page, Connections > Instagram, press Connect Instagram."
+        : "Instagram connections aren't available on this server yet (its Meta app isn't set up).",
+    };
+  }
+  if (ig.expiresAt && Date.parse(ig.expiresAt) <= now) {
+    return { problem: "This account's Instagram sign-in has expired (Meta allows about 60 days). On the settings page, Connections > Instagram, press Reconnect Instagram." };
+  }
+  return { client: new GraphClient(ig.token, meta?.appSecret ?? null), igUserId: ig.igUserId, username: ig.username };
 }

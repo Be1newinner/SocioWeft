@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { attachDatabasePool } from "@vercel/functions";
 import { Pool } from "pg";
+import type { MetaApp } from "../instagram/graph.js";
 import { MemoryRedis, UpstashRedis, type Redis } from "./redis.js";
 import { ExternalStore, Sealer } from "./store.js";
 
@@ -16,6 +17,8 @@ export interface DashboardConfig {
   sessionSecret: string | null;
   /** The app's Google OAuth client: "Sign in with Google" and each account's "Connect Google". */
   google: { clientId: string; clientSecret: string } | null;
+  /** The app's Meta app and its Instagram login configuration: each account's "Connect Instagram". */
+  meta: MetaApp | null;
   /** True when cookies must be Secure (anything but plain http://). */
   secureCookies: boolean;
 }
@@ -25,10 +28,12 @@ export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
   const secret = env.SESSION_SECRET?.trim() || null;
   const id = env.GOOGLE_CLIENT_ID?.trim();
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  const [appId, appSecret, configId] = [env.META_APP_ID?.trim(), env.META_APP_SECRET?.trim(), env.META_CONFIG_ID?.trim()];
   return {
     publicUrl,
     sessionSecret: secret && secret.length >= 32 ? secret : null,
     google: id && clientSecret ? { clientId: id, clientSecret } : null,
+    meta: appId && appSecret && configId ? { appId, appSecret, configId } : null,
     secureCookies: !publicUrl?.startsWith("http://"),
   };
 }

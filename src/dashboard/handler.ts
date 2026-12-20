@@ -7,6 +7,7 @@ import { normalEmail, validEmail, type Account, type Connections, type ExternalS
 import type { FetchLike } from "../gate.js";
 import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { listSites } from "../google/searchConsole.js";
+import { metaAuthUrl, metaConnect } from "../instagram/graph.js";
 import {
   checkPassword,
   cookie,
@@ -24,6 +25,7 @@ import {
   STATE_COOKIE,
   type GoogleFlow,
 } from "./auth.js";
+import { landingPage } from "./landing.js";
 import { checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
 
 /**
@@ -57,6 +59,8 @@ const NOTICES: Record<string, string> = {
   removed: "Connection removed.",
   google: "Google connected. Tick the Search Console properties to use and enter the GA4 property id.",
   googlesaved: "Google settings saved.",
+  instagram: "Instagram connected. The tools use the account picked below.",
+  igsaved: "Instagram account saved.",
   refreshed: "Property list refreshed.",
   verified: "Email confirmed. Sign in to start.",
   reset: "Password changed. Sign in with it.",
@@ -155,6 +159,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   const setupProblem = !config.sessionSecret ? "This server isn't finished: SESSION_SECRET (32+ characters) is missing, so nobody can sign in yet." : null;
   const googleReady = Boolean(config.google && config.publicUrl && !setupProblem);
+  const metaReady = Boolean(config.meta && config.publicUrl && !setupProblem);
   const emailReady = Boolean(mailer && !setupProblem);
   const authOpts = { googleReady, emailReady, setupProblem };
 
@@ -257,7 +262,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const state = randomBytes(24).toString("base64url");
     return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": cookie(config, STATE_COOKIE, `${flow}.${state}`, 600) });
   };
-  const stateOk = (flow: GoogleFlow) => {
+  const stateOk = (flow: GoogleFlow | "instagram") => {
     const got = `${flow}.${query.get("state") ?? ""}`;
     const want = cookies[STATE_COOKIE] ?? "";
     return got.length === want.length && want.startsWith(`${flow}.`) && timingSafeEqual(Buffer.from(got), Buffer.from(want));
@@ -292,6 +297,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "logout" && method === "POST") return endSession("/login");
 
+  // The public landing page: /about always, and / for visitors who aren't signed in.
+  const landing = () => html(res, 200, landingPage({ origin: base, signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])) }));
+  if (route === "about" && method === "GET") return landing();
+  if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
+
   // ---------- Signed in ----------
   const session = readSession(config.sessionSecret, cookies[SESSION_COOKIE]);
   const account = session ? await store.account(session.accountId) : null;
@@ -305,7 +315,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return html(
       res,
       status,
-      homePage({ account, mcpUrl: `${base}/mcp`, tokens, log, connections, googleReady, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ account, mcpUrl: `${base}/mcp`, tokens, log, connections, googleReady, metaReady, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -365,7 +375,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!val("apiKey")) return home({ error: "Paste the Google API key." }, 400);
     return saved("pagespeed", { apiKey: val("apiKey") });
   }
-  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed)\/remove$/.exec(route);
+  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed|instagram)\/remove$/.exec(route);
   if (removeMatch && method === "POST") {
     await store.removeConnection(account.id, removeMatch[1] as keyof Connections);
     await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${removeMatch[1]}`, outcome: "applied", params: { removed: true } });
@@ -408,6 +418,36 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     g.gscSites = picked.filter((s) => g.available?.includes(s)).slice(0, 20);
     g.ga4PropertyId = ga4 || undefined;
     return saved("google", g, "googlesaved");
+  }
+
+  // Instagram connection (Facebook Login for Business with the app's Instagram login configuration).
+  const igRedirect = `${config.publicUrl}/connect/instagram/callback`;
+  if (route === "connect/instagram" && method === "GET") {
+    if (!metaReady) return redirect(res, "/");
+    const state = randomBytes(24).toString("base64url");
+    return redirect(res, metaAuthUrl(config.meta!, igRedirect, state), { "set-cookie": cookie(config, STATE_COOKIE, `instagram.${state}`, 600) });
+  }
+  if (route === "connect/instagram/callback" && method === "GET") {
+    if (!metaReady || !stateOk("instagram")) return home({ error: "The Instagram connection expired or came from somewhere else. Try again." }, 400);
+    if (query.get("error")) return home({ error: "Instagram wasn't connected: the sign-in was cancelled or not allowed." }, 400);
+    try {
+      const got = await metaConnect(config.meta!, igRedirect, query.get("code") ?? "", deps.fetch);
+      const before = (await store.connections(account.id)).instagram;
+      const pick = got.accounts.find((x) => x.id === before?.igUserId) ?? got.accounts[0];
+      await store.setConnection(account.id, "instagram", { token: got.token, expiresAt: got.expiresAt, igUserId: pick.id, username: pick.username, accounts: got.accounts, connectedAt: new Date().toISOString() });
+      await store.log(account.id, { who, tool: null, resource: "settings", target: "connection instagram", outcome: "applied", params: { username: pick.username } });
+      return redirect(res, "/?n=instagram", { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+    } catch (e) {
+      console.error("Instagram connect failed:", e);
+      return home({ error: `Instagram wasn't connected: ${(e as Error).message}` }, 400);
+    }
+  }
+  if (route === "connections/instagram/settings" && method === "POST") {
+    const ig = (await store.connections(account.id)).instagram;
+    if (!ig) return home({ error: "Connect Instagram first." }, 400);
+    const pick = ig.accounts.find((x) => x.id === val("ig", 40));
+    if (!pick) return home({ error: "Pick one of the Instagram accounts listed." }, 400);
+    return saved("instagram", { ...ig, igUserId: pick.id, username: pick.username }, "igsaved");
   }
 
   if (route === "password" && method === "POST") {

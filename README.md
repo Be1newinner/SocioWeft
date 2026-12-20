@@ -2,9 +2,11 @@
 
 A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
-Tools, Microsoft Clarity, DataForSEO and PageSpeed, sets its website, makes
-connector tokens, and then uses 27 read-only SEO and analytics tools from
-Claude on its own data. Instagram and other social accounts come next.
+Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram, sets its
+website, makes connector tokens, and then uses 36 tools from Claude on its own
+data. Visitors who aren't signed in see a public landing page at `/` (always
+at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
+the free Claude skills at https://github.com/shipsar/claude_skills.
 
 It is completely separate from the admin panel: its own Vercel project, its
 own Postgres database (not the admin panel's `crm_public`), its own Upstash
@@ -45,6 +47,16 @@ MCP.
   `webmasters.readonly` and `analytics.readonly`, and the app refuses a grant
   with anything more. The account then ticks which Search Console properties
   the tools may read and enters its GA4 property id.
+- **Instagram acts only after a dry run.** "Connect Instagram" uses Facebook
+  Login for Business with the app's login configuration (`META_CONFIG_ID`,
+  a user access token). The long-lived token lasts about 60 days and Meta
+  can't renew it from the server, so the dashboard shows the expiry and the
+  account reconnects. `ig_profile`, `ig_media`, `ig_media_insights`,
+  `ig_account_insights`, `ig_lookup` and `ig_comments` read;
+  `ig_comment_reply`, `ig_comment_hide` and `ig_publish` default to
+  `dry_run: true`. Instagram tools don't need the website to be set. Until
+  Meta's App Review grants Advanced Access, only people with a role on the
+  Meta app (admins, developers, testers) can connect.
 - **Safe to crawl.** The website must be a public domain name (no IP address,
   port, localhost or internal name), because the site audit and the IndexNow
   key check fetch it from this server. The audit never follows a redirect to

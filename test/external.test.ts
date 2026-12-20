@@ -130,7 +130,7 @@ describe("MCP endpoint", () => {
   beforeAll(async () => {
     const { handleMcp, setDepsForTests } = await import("../src/handler.js");
     store = newStore();
-    setDepsForTests({ store, config: { publicUrl: null, sessionSecret: SECRET, google: null, secureCookies: false }, mailer: null });
+    setDepsForTests({ store, config: { publicUrl: null, sessionSecret: SECRET, google: null, meta: null, secureCookies: false }, mailer: null });
     server = createServer(async (req, res) => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
@@ -185,7 +185,7 @@ describe("MCP endpoint", () => {
 });
 
 describe("sign-in helpers", () => {
-  const config: DashboardConfig = { publicUrl: "https://mcp.example.org", sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, secureCookies: true };
+  const config: DashboardConfig = { publicUrl: "https://mcp.example.org", sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, meta: null, secureCookies: true };
 
   it("hashes passwords with scrypt", async () => {
     const h = await hashPassword("correct horse battery");
@@ -225,7 +225,15 @@ describe("web app", () => {
   let store: ExternalStore;
   let mail: { to: string; subject: string; text: string }[];
   const mailer: Mailer = { send: async (to, subject, text) => void mail.push({ to, subject, text }) };
-  const googleFetch = async (_url: string, init?: RequestInit) => {
+  const googleFetch = async (url: string, init?: RequestInit) => {
+    // Meta: code -> short token -> long-lived token -> the Pages with their Instagram accounts.
+    if (url.startsWith("https://graph.facebook.com/")) {
+      const u = new URL(url);
+      if (u.pathname.endsWith("/oauth/access_token"))
+        return new Response(JSON.stringify(u.searchParams.get("grant_type") === "fb_exchange_token" ? { access_token: "long-tok", expires_in: 5_184_000 } : { access_token: "short-tok" }));
+      if (u.pathname.endsWith("/me/accounts"))
+        return new Response(JSON.stringify({ data: [{ name: "Acme Page", instagram_business_account: { id: "1784", username: "acme" } }, { name: "No IG" }, { name: "Acme Shop", instagram_business_account: { id: "1785", username: "acme.shop" } }] }));
+    }
     const body = new URLSearchParams(String(init?.body));
     if (body.get("redirect_uri")!.endsWith("/connect/google/callback")) return new Response(JSON.stringify({ refresh_token: "rt-1", scope: GOOGLE_SCOPES.join(" ") }));
     const claims = { iss: "accounts.google.com", aud: "cid", exp: 2e9, email: body.get("code"), email_verified: true };
@@ -244,7 +252,7 @@ describe("web app", () => {
           form[k] = had === undefined ? v : Array.isArray(had) ? [...had, v] : [had, v];
         }
       }
-      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, secureCookies: false };
+      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, meta: { appId: "mapp", appSecret: "msecret", configId: "mcfg" }, secureCookies: false };
       await handleDashboard(req, res, form, { store, config, mailer, fetch: googleFetch, listGoogleSites: async () => ["sc-domain:acme.io", "https://blog.acme.io/"] });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -364,6 +372,30 @@ describe("web app", () => {
     expect((await post("/connections/google/settings", { ga4: "G-ABC123" }, cookie)).status).toBe(400);
   });
 
+  it("connects Instagram through Meta's business login, stores the token encrypted, and switches accounts", async () => {
+    const { a, cookie } = await signedIn();
+    expect(await (await get("/", cookie)).text()).toContain("Connect Instagram");
+    const start = await get("/connect/instagram", cookie);
+    const auth = new URL(start.headers.get("location")!);
+    expect(auth.origin).toBe("https://www.facebook.com");
+    expect(auth.searchParams.get("config_id")).toBe("mcfg");
+    expect(auth.searchParams.get("redirect_uri")).toBe(`${origin}/connect/instagram/callback`);
+    const both = `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`;
+    expect((await get(`/connect/instagram/callback?code=c&state=wrong`, both)).status).toBe(400);
+    expect((await get(`/connect/instagram/callback?code=c&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/?n=instagram");
+    const ig = (await store.connections(a.id)).instagram!;
+    expect(ig).toMatchObject({ token: "long-tok", igUserId: "1784", username: "acme", accounts: [{ id: "1784" }, { id: "1785" }] });
+    expect(Date.parse(ig.expiresAt!) - Date.now()).toBeGreaterThan(59 * 86_400_000);
+    const page = await (await get("/", cookie)).text();
+    expect(page).toContain("@acme");
+    expect(page).not.toContain("long-tok");
+    await post("/connections/instagram/settings", { ig: "1785" }, cookie);
+    expect((await store.connections(a.id)).instagram).toMatchObject({ igUserId: "1785", username: "acme.shop" });
+    expect((await post("/connections/instagram/settings", { ig: "999" }, cookie)).status).toBe(400);
+    await post("/connections/instagram/remove", {}, cookie);
+    expect((await store.connections(a.id)).instagram).toBeUndefined();
+  });
+
   it("changes the password (other sessions end) and deletes the account", async () => {
     const { a, cookie } = await signedIn();
     const res = await post("/password", { password: "my new long password", confirm: "my new long password" }, cookie);
@@ -374,6 +406,18 @@ describe("web app", () => {
     expect((await post("/account/delete", { confirm: "wrong@acme.io" }, fresh)).status).toBe(400);
     expect((await post("/account/delete", { confirm: "ana@acme.io" }, fresh)).headers.get("location")).toBe("/login?n=deleted");
     expect(await store.account(a.id)).toBeNull();
+  });
+
+  it("shows the public landing page to visitors, with every service and the skills repo", async () => {
+    const res = await get("/");
+    expect(res.status).toBe(200);
+    const page = await res.text();
+    for (const s of ["ig_publish", "gsc_search_analytics", "keyword_volume", "github.com/shipsar/claude_skills", "/signup"]) expect(page).toContain(s);
+    expect(page).not.toContain("noindex");
+    expect(await (await get("/about")).text()).toContain("Claude skills");
+    const { cookie } = await signedIn();
+    expect(await (await get("/about", cookie)).text()).toContain("Open your dashboard");
+    expect(await (await get("/", cookie)).text()).toContain("Connections");
   });
 
   it("sends security headers and escapes what it shows", async () => {

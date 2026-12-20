@@ -73,9 +73,11 @@ export interface Connections {
   dataforseo?: { login: string; password: string; market?: string };
   pagespeed?: { apiKey: string };
   indexnow?: { key: string };
+  /** Facebook Login for Business: a long-lived user token (about 60 days) and the Instagram professional accounts it reaches. */
+  instagram?: { token: string; expiresAt: string | null; igUserId: string; username: string; accounts: { id: string; username: string; page: string }[]; connectedAt: string };
 }
 export type Service = keyof Connections;
-export const SERVICES: Service[] = ["site", "google", "bing", "clarity", "dataforseo", "pagespeed", "indexnow"];
+export const SERVICES: Service[] = ["site", "google", "bing", "clarity", "dataforseo", "pagespeed", "indexnow", "instagram"];
 
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
 

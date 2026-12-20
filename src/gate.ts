@@ -22,14 +22,14 @@ export interface GoogleReadEntry {
   params: Record<string, unknown>;
 }
 
-/** One call to an outside service (PageSpeed, Bing, IndexNow, DataForSEO, Clarity) or the site audit. */
+/** One call to an outside service (PageSpeed, Bing, IndexNow, DataForSEO, Clarity, Instagram) or the site audit. */
 export interface ExternalCallEntry {
-  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity";
+  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity" | "instagram";
   /** The page, site or service the call is about. */
   target: string;
   /** The tool's arguments (never the API key, never the answer). */
   params: Record<string, unknown>;
-  /** read and dry_run change nothing (a DataForSEO dry run spends nothing); applied is a real IndexNow submission. */
+  /** read and dry_run change nothing (a DataForSEO dry run spends nothing); applied is a real IndexNow submission or Instagram post, reply or hide. */
   outcome: "read" | "dry_run" | "applied";
 }
 
@@ -68,7 +68,8 @@ export class StoreGate implements ExternalGate {
       throw new GateRefused(message);
     };
     if (!(await this.store.enabled(this.accountId))) await refuse("The external MCP is switched off", "This account's external MCP is switched off on its settings page. Turn it on there to use this tool.");
-    if (this.notReady) await refuse("No website set", this.notReady);
+    // Instagram works on the connected Instagram account, so it doesn't need the website.
+    if (this.notReady && resource !== "instagram") await refuse("No website set", this.notReady);
     await this.store.log(this.accountId, { who: this.who, tool, resource, target, outcome, params });
   }
 

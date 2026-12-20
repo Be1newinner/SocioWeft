@@ -19,7 +19,7 @@ export const esc = (v: unknown) =>
 const when = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "never";
 
-const STYLE = `
+export const STYLE = `
 :root{color-scheme:light dark;
 --ground:#f6f3ee;--surface:#fffdf9;--sand:#ede7dc;--ink:#14213d;--ink-soft:#4a5672;--line:#e5dfd3;--line-strong:#d6cebf;
 --coral:#ef6a4c;--on-coral:#14213d;--link:#33639e;
@@ -208,14 +208,14 @@ const alert = (kind: "error" | "ok", text: string | null | undefined) =>
   text ? `<div class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${kind === "error" ? ICON_ERR : ICON_OK}<span>${esc(text)}</span></div>` : "";
 const APP = "Shipsar external MCP";
 
-const brand = (href = "/") =>
+export const brand = (href = "/") =>
   `<a class="brand" href="${href}"><img src="${LOGO_MARK}" alt="" width="37" height="26"><b>Shipsar MCP</b><span>for Claude</span></a>`;
 
 /** The sign-in pages' picture: the services wired into Shipsar MCP, and on into Claude. */
 const DIAGRAM = (() => {
-  const sources = ["Search Console", "Analytics", "Bing Webmaster", "Clarity", "DataForSEO", "PageSpeed"];
-  const colors = ["#f7931e", "#e92d6c", "#9d8cff", "#ef6a4c", "#f5c451", "#8fb3d9"];
-  const hubY = 136;
+  const sources = ["Search Console", "Analytics", "Bing Webmaster", "Clarity", "DataForSEO", "PageSpeed", "Instagram"];
+  const colors = ["#f7931e", "#e92d6c", "#9d8cff", "#ef6a4c", "#f5c451", "#8fb3d9", "#d6249f"];
+  const hubY = 158;
   const rows = sources
     .map((s, i) => {
       const y = 4 + i * 46;
@@ -223,15 +223,15 @@ const DIAGRAM = (() => {
       return `<path d="M151 ${mid} C192 ${mid} 192 ${hubY} 226 ${hubY}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linecap="round"/><rect x="0.5" y="${y}" width="150" height="32" rx="8" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".18"/><circle cx="16" cy="${mid}" r="4" fill="${colors[i]}"/><text x="29" y="${mid + 4}">${s}</text>`;
     })
     .join("");
-  return `<div class="diagram"><svg viewBox="0 0 442 280" role="img" aria-label="Search Console, Analytics, Bing Webmaster, Clarity, DataForSEO and PageSpeed connect to Shipsar MCP, which Claude reads with your token">${rows}<rect x="226" y="${hubY - 36}" width="110" height="72" rx="12" fill="#f6f3ee"/><image href="${LOGO_MARK}" x="265" y="${hubY - 26}" width="32" height="22"/><text x="281" y="${hubY + 20}" text-anchor="middle" style="fill:#14213d;font-weight:800">Shipsar MCP</text><path d="M336 ${hubY} L370 ${hubY}" stroke="#ef6a4c" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/><text x="353" y="${hubY - 10}" text-anchor="middle" class="s">token</text><rect x="370" y="${hubY - 22}" width="72" height="44" rx="22" fill="#ef6a4c"/><text x="406" y="${hubY + 4}" text-anchor="middle" style="fill:#14213d;font-weight:800">Claude</text></svg></div>`;
+  return `<div class="diagram"><svg viewBox="0 0 442 326" role="img" aria-label="Search Console, Analytics, Bing Webmaster, Clarity, DataForSEO, PageSpeed and Instagram connect to Shipsar MCP, which Claude reads with your token">${rows}<rect x="226" y="${hubY - 36}" width="110" height="72" rx="12" fill="#f6f3ee"/><image href="${LOGO_MARK}" x="265" y="${hubY - 26}" width="32" height="22"/><text x="281" y="${hubY + 20}" text-anchor="middle" style="fill:#14213d;font-weight:800">Shipsar MCP</text><path d="M336 ${hubY} L370 ${hubY}" stroke="#ef6a4c" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/><text x="353" y="${hubY - 10}" text-anchor="middle" class="s">token</text><rect x="370" y="${hubY - 22}" width="72" height="44" rx="22" fill="#ef6a4c"/><text x="406" y="${hubY + 4}" text-anchor="middle" style="fill:#14213d;font-weight:800">Claude</text></svg></div>`;
 })();
 
 function authShell(title: string, inner: string): string {
   return page(
     `${title} · ${APP}`,
     `<div class="split"><aside class="side">${brand("/login")}
-      <h1>Your site's search data, inside Claude.</h1>
-      <p>Connect Search Console, Analytics, Bing, Clarity, DataForSEO and PageSpeed once. Claude then reads them with your own token, read only, on your own accounts.</p>
+      <h1>Your search, analytics and Instagram, inside Claude.</h1>
+      <p>Connect Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed and Instagram once. Claude then uses them with your own token, on your own accounts. Anything that changes something waits for your yes. <a href="/about" style="color:inherit">What it does</a></p>
       ${DIAGRAM}</aside>
     <main class="pane"><div class="form-card">${inner}</div></main></div>`,
   );
@@ -325,6 +325,8 @@ export interface HomeView {
   log: LogEntry[];
   connections: Connections;
   googleReady: boolean;
+  /** The server's Meta app is set up, so accounts can connect Instagram. */
+  metaReady?: boolean;
   newToken?: { name: string; token: string } | null;
   notice?: string | null;
   error?: string | null;
@@ -429,8 +431,41 @@ function services(v: HomeView): ServiceView[] {
           ? `<p>Your site must serve this key as a text file before submissions are accepted:</p><div class="keyline"><span class="mono">${esc(`${c.site.url}/${c.indexnow.key}.txt`)}</span></div><p>The file contains only <span class="mono">${esc(c.indexnow.key)}</span>.</p>`
           : `<p>Set <a href="#site">your website</a> first. A key then appears here for your site to serve.</p>`,
     },
-    { id: "instagram", title: "Instagram", short: "Instagram", tools: "none yet", lamp: "off", label: "Coming soon", body: `<p>Coming next. It needs an Instagram business or creator account linked to a Facebook page.</p>` },
+    instagramView(v),
   ];
+}
+
+const DAY_MS = 86_400_000;
+
+function instagramView(v: HomeView): ServiceView {
+  const ig = v.connections.instagram;
+  const base = { id: "instagram", title: "Instagram", short: "Instagram", tools: "ig_*" };
+  if (!v.metaReady && !ig) return { ...base, lamp: "off", label: "Not available", body: `<p>Not available on this server yet (its Meta app isn't set up).</p>` };
+  if (!ig) {
+    return {
+      ...base,
+      lamp: "off",
+      label: "Not connected",
+      body: `<p>Posts, insights and comments; replies, hiding comments and publishing, always shown to you first as a dry run. Needs an Instagram Business or Creator account linked to a Facebook Page. Meta asks you to pick it and allow access.</p><div class="row"><a class="btn primary" href="/connect/instagram">Connect Instagram</a></div>`,
+    };
+  }
+  const left = ig.expiresAt ? Date.parse(ig.expiresAt) - Date.now() : Infinity;
+  const expired = left <= 0;
+  const soon = left < 7 * DAY_MS;
+  const chosen = ig.accounts.find((x) => x.id === ig.igUserId);
+  const picker =
+    ig.accounts.length > 1
+      ? `<form method="post" action="/connections/instagram/settings"><div class="fields">${field("Account the tools use", `<select name="ig">${ig.accounts.map((x) => `<option value="${esc(x.id)}"${x.id === ig.igUserId ? " selected" : ""}>@${esc(x.username)}${x.page ? ` (${esc(x.page)})` : ""}</option>`).join("")}</select>`)}<button class="btn" type="submit">Save</button></div></form>`
+      : "";
+  const until = ig.expiresAt ? new Date(ig.expiresAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" }) : null;
+  return {
+    ...base,
+    lamp: expired ? "off" : soon ? "warn" : "on",
+    label: expired ? "Expired" : soon ? "Expires soon" : "Connected",
+    body: `<p>Connected as <strong>@${esc(ig.username)}</strong>${chosen?.page ? ` (Page ${esc(chosen.page)})` : ""}, ${esc(when(ig.connectedAt))}. ${
+      expired ? "Meta's sign-in has expired: reconnect to use the tools again." : until ? `Meta's sign-in lasts until ${esc(until)}; reconnect before then.` : ""
+    }</p>${picker}<div class="row"><a class="btn${expired || soon ? " primary" : ""}" href="/connect/instagram">Reconnect Instagram</a>${removeButton("instagram")}</div>`,
+  };
 }
 
 function connectionsSection(list: ServiceView[]): string {
@@ -448,14 +483,13 @@ export function homePage(v: HomeView): string {
   const a = v.account;
   const site = v.connections.site;
   const list = services(v);
-  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed"].includes(s.id));
+  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram"].includes(s.id));
   const live = keyed.filter((s) => s.lamp === "on").length;
   const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
 
   const board = `<nav class="board" aria-labelledby="board-title"><h2 id="board-title">Your setup</h2><ul>
       <li><a href="#site">${lamp(site ? "on" : "off")}<span>Website<small>${site ? esc(site.url.replace(/^https?:\/\//, "")) : "Not set"}</small></span></a></li>
       ${list
-        .filter((s) => s.id !== "instagram")
         .map((s) => `<li><a href="#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
         .join("")}
     </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${activeTokens}</b> active ${activeTokens === 1 ? "token" : "tokens"}</span></p></nav>`;
@@ -526,6 +560,6 @@ export function homePage(v: HomeView): string {
   return page(
     APP,
     `${mast}<main class="wrap work">${alert("ok", v.notice)}${alert("error", v.error)}${stepsBox}${websiteSection}${tokensSection}${connectionsSection(list)}${logSection}${accountSection}
-      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow and DataForSEO for your site, in Claude.</p></main>`,
+      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO and Instagram, in Claude. <a href="/about">What Shipsar MCP does</a>.</p></main>`,
   );
 }
