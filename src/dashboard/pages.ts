@@ -383,6 +383,8 @@ export interface ConsentView {
   /** The authorization request, posted back with the decision. */
   params: Record<string, string>;
   enabled: boolean;
+  /** The client workspace the app would get, when it isn't the person's own account. */
+  workspaceName?: string | null;
 }
 
 /** The OAuth approval screen. */
@@ -394,7 +396,7 @@ export function consentPage(v: ConsentView): string {
     .join("");
   return authShell(
     "Allow access",
-    `<div><h2>Allow ${esc(v.clientName)}?</h2><p class="soft" style="margin-top:8px">It wants to use your Shipsar MCP tools as <strong>${esc(v.account.email)}</strong>, then return to <span class="mono">${esc(where)}</span>.</p></div>
+    `<div><h2>Allow ${esc(v.clientName)}?</h2><p class="soft" style="margin-top:8px">It wants to use ${v.workspaceName ? `the Shipsar MCP tools of the client <strong>${esc(v.workspaceName)}</strong>, approved by` : "your Shipsar MCP tools as"} <strong>${esc(v.account.email)}</strong>, then return to <span class="mono">${esc(where)}</span>.</p></div>
     <div class="keyline small" style="display:grid;gap:6px"><span>It can use the tools for the services you've connected, under your switch and activity log.</span><span>It never sees your keys or password. You can disconnect it any time under Connected apps.</span></div>
     ${v.enabled ? "" : `<div class="alert error" role="alert"><span>MCP access is switched off on your account. The app can connect, but every tool call is refused until you turn access on.</span></div>`}
     <form method="post" action="/authorize">${hidden}<input type="hidden" name="decision" value="allow"><button class="btn primary block" type="submit">Allow</button></form>

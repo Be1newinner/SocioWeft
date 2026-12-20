@@ -331,8 +331,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   // Google: sign-in (anyone; a new email gets an account) and, signed in, connecting an account's Google.
-  const startGoogle = (flow: GoogleFlow, extraCookies: string[] = []) => {
-    const state = randomBytes(24).toString("base64url");
+  const startGoogle = (flow: GoogleFlow, extraCookies: string[] = [], state = randomBytes(24).toString("base64url")) => {
     return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": [cookie(config, STATE_COOKIE, `${flow}.${state}`, 600), ...extraCookies] });
   };
   const stateOk = (flow: GoogleFlow | "instagram") => {
@@ -469,6 +468,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // OAuth approval: an app (e.g. Claude) asks to use this account's tools.
   if (route === "authorize") {
+    // Tokens and app approvals belong to the workspace and outlive a team member's assignment,
+    // so only its admin may hand them out.
+    if (role !== "owner") return html(res, 403, messagePage("Ask an admin", "Only an admin of this workspace can connect apps to it. Switch to your own account, or ask an admin.", { href: "/", label: "Go to your account" }));
     const get = (k: string) => (method === "GET" ? query.get(k) : (f[k] ?? null)) || null;
     const checked = await checkAuthorize(store, get, base);
     if ("fatal" in checked) return html(res, 400, messagePage("Can't connect this app", checked.fatal, { href: "/", label: "Go to your account" }));
@@ -481,7 +483,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         if (v !== null) params[k] = v;
       }
       const csp = SECURITY_HEADERS["content-security-policy"].replace("form-action 'self'", `form-action 'self' ${formActionSource(r.redirectUri)}`);
-      return html(res, 200, consentPage({ account, clientName: r.client.name, redirectUri: r.redirectUri, params, enabled: account.enabled }), { "content-security-policy": csp });
+      const workspaceName = account.workspace.current.personal ? null : account.workspace.current.name;
+      return html(res, 200, consentPage({ account, clientName: r.client.name, redirectUri: r.redirectUri, params, enabled: account.enabled, workspaceName }), { "content-security-policy": csp });
     }
     if (method === "POST") {
       const u = new URL(r.redirectUri);
@@ -515,6 +518,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   if (route === "tokens" && method === "POST") {
+    if (role !== "owner") return home({ error: "Only an admin of this workspace can make tokens for it." }, 403);
     const name = (f.name ?? "").trim();
     if (!name) return home({ error: "Give the token a name." }, 400);
     try {
@@ -560,9 +564,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // Google connection.
   const listGoogleSites = deps.listGoogleSites ?? (googleReady ? defaultListGoogleSites(config) : null);
-  if (route === "connect/google" && method === "GET") return googleReady ? startGoogle("connect") : redirect(res, "/");
+  // These GETs change the workspace's connections, so the role check that guards POSTs applies to them too.
+  if (/^connect\/(google|instagram)(\/callback)?$/.test(route) && role === "viewer") return home({ error: "You're a viewer in this workspace, so you can't change its connections." }, 403);
+  // The OAuth state names the workspace the flow started in; a callback that lands while another one is selected is refused.
+  const connectState = () => `${account.id}~${randomBytes(24).toString("base64url")}`;
+  const sameWorkspace = () => (query.get("state") ?? "").startsWith(`${account.id}~`);
+  if (route === "connect/google" && method === "GET") return googleReady ? startGoogle("connect", [], connectState()) : redirect(res, "/");
   if (route === "connect/google/callback" && method === "GET") {
-    if (!googleReady || !stateOk("connect")) return home({ error: "The Google connection expired or came from somewhere else. Try again." }, 400);
+    if (!googleReady || !stateOk("connect") || !sameWorkspace()) return home({ error: "The Google connection expired or came from somewhere else. Try again." }, 400);
     try {
       const refreshToken = await googleConnect(config, query.get("code") ?? "", deps.fetch);
       const available = listGoogleSites ? await listGoogleSites(refreshToken).catch(() => []) : [];
@@ -600,11 +609,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const igRedirect = `${config.publicUrl}/connect/instagram/callback`;
   if (route === "connect/instagram" && method === "GET") {
     if (!metaReady) return redirect(res, "/");
-    const state = randomBytes(24).toString("base64url");
+    const state = connectState();
     return redirect(res, metaAuthUrl(config.meta!, igRedirect, state), { "set-cookie": cookie(config, STATE_COOKIE, `instagram.${state}`, 600) });
   }
   if (route === "connect/instagram/callback" && method === "GET") {
-    if (!metaReady || !stateOk("instagram")) return home({ error: "The Instagram connection expired or came from somewhere else. Try again." }, 400);
+    if (!metaReady || !stateOk("instagram") || !sameWorkspace()) return home({ error: "The Instagram connection expired or came from somewhere else. Try again." }, 400);
     if (query.get("error")) return home({ error: "Instagram wasn't connected: the sign-in was cancelled or not allowed." }, 400);
     try {
       const got = await metaConnect(config.meta!, igRedirect, query.get("code") ?? "", deps.fetch);
