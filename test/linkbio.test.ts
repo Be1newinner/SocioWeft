@@ -11,7 +11,7 @@ import { MemoryRedis } from "../src/external/redis.js";
 import { ExternalStore, Sealer, type Db } from "../src/external/store.js";
 import { StoreGate } from "../src/gate.js";
 import { cleanAvatarUrl, cleanBio, cleanCountry, cleanHandle, cleanLinkUrl, cleanSource, deviceOf, isBot, lastDays, referrerHost } from "../src/linkbio/rules.js";
-import { BioStore } from "../src/linkbio/store.js";
+import { BioStore, HANDLE_HOLD_DAYS } from "../src/linkbio/store.js";
 import { buildServer } from "../src/tools.js";
 
 const KEY = "a".repeat(64);
@@ -77,8 +77,36 @@ describe("link-in-bio store", () => {
     expect(await bio.savePage(a.id, page("acme"))).toEqual({ ok: true });
     expect(await bio.savePage(b.id, page("acme"))).toHaveProperty("error");
     expect(await bio.savePage(a.id, page("acme.shop"))).toEqual({ ok: true });
-    expect(await bio.savePage(b.id, page("acme"))).toEqual({ ok: true }); // freed by the rename
-    expect((await bio.pageByHandle("ACME"))?.accountId).toBe(b.id);
+    // Renamed away, the old handle stays reserved for a, so links already posted can't reach b's page.
+    expect(await bio.savePage(b.id, page("acme"))).toMatchObject({ error: expect.stringMatching(/reserved for its previous owner until/) });
+    expect(await bio.movedTo("acme")).toBe("acme.shop");
+  });
+
+  it("holds a released handle for its old owner for 60 days, also after the account is deleted", async () => {
+    let now = Date.parse("2026-12-20T00:00:00Z");
+    const timed = new ExternalStore(newDb(), new MemoryRedis(), new Sealer(KEY), () => new Date(now));
+    const b2 = new BioStore(timed, () => new Date(now));
+    const a = (await timed.createAccount("a@x.com", { verified: true }))!;
+    const b = (await timed.createAccount("b@x.com", { verified: true }))!;
+    await b2.savePage(a.id, page("acme"));
+    await b2.savePage(a.id, page("acme.shop"));
+    // The old owner can take it back at any time.
+    expect(await b2.savePage(a.id, page("acme"))).toEqual({ ok: true });
+    await b2.savePage(a.id, page("acme.shop"));
+    now += (HANDLE_HOLD_DAYS - 1) * 86_400_000;
+    expect(await b2.savePage(b.id, page("acme"))).toHaveProperty("error");
+    now += 2 * 86_400_000;
+    expect(await b2.movedTo("acme")).toBeNull();
+    expect(await b2.savePage(b.id, page("acme"))).toEqual({ ok: true });
+    expect((await b2.pageByHandle("ACME"))?.accountId).toBe(b.id);
+
+    // A deleted account's handle: held from when the deletion is first noticed.
+    await b2.savePage(a.id, page("gone"));
+    await timed.deleteAccount(a.id);
+    expect(await b2.pageByHandle("gone")).toBeNull();
+    expect(await b2.savePage(b.id, page("gone"))).toHaveProperty("error");
+    now += (HANDLE_HOLD_DAYS + 1) * 86_400_000;
+    expect(await b2.savePage(b.id, page("gone"))).toEqual({ ok: true });
   });
 
   it("keeps links per account, in order, and redirects only to a published page's shown links", async () => {

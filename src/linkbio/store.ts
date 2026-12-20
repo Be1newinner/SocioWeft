@@ -2,6 +2,9 @@ import { randomBytes } from "node:crypto";
 import type { ExternalStore } from "../external/store.js";
 import { ensureTables } from "../external/tables.js";
 import { BIO_SCHEMA } from "./schema.js";
+
+/** Days a released handle stays reserved for the account that gave it up. */
+export const HANDLE_HOLD_DAYS = 60;
 import { dayOf, KEEP_DAYS, lastDays, MAX_LINKS, THEMES, type Device, type Theme } from "./rules.js";
 
 /**
@@ -102,10 +105,43 @@ export class BioStore {
     return r ? toPage(r) : null;
   }
 
-  /** Saves the account's page. Handles are unique: another account's handle is refused. */
+  /**
+   * When another account may take this handle: null when it's free now, else the
+   * day its hold ends. A handle someone gave up (renamed, or deleted the page or
+   * account) stays theirs for HANDLE_HOLD_DAYS.
+   */
+  async handleHeldUntil(accountId: string, handle: string): Promise<Date | null> {
+    const [h] = await this.q<{ account_id: string; released_at: unknown }>(`SELECT account_id, released_at FROM mcpx_bio_handles WHERE handle = $1`, [handle]);
+    if (!h || h.account_id === accountId) return null;
+    let released = h.released_at ? new Date(h.released_at as string) : null;
+    if (!released) {
+      // Its page is gone without a recorded release (the account or client was deleted): the hold starts now.
+      if ((await this.q(`SELECT 1 FROM mcpx_bio_pages WHERE handle = $1`, [handle])).length) return null; // still in use: savePage refuses it
+      released = this.now();
+      await this.q(`UPDATE mcpx_bio_handles SET released_at = $2 WHERE handle = $1 AND released_at IS NULL`, [handle, released.toISOString()]);
+    }
+    const until = new Date(released.getTime() + HANDLE_HOLD_DAYS * 86_400_000);
+    return until > this.now() ? until : null;
+  }
+
+  /** The handle an old, released handle moved to, while it's held: old links keep working. */
+  async movedTo(oldHandle: string): Promise<string | null> {
+    if (!oldHandle || oldHandle.length > 30) return null;
+    const [r] = await this.q<{ handle: string; released_at: unknown }>(
+      `SELECT p.handle, h.released_at FROM mcpx_bio_handles h JOIN mcpx_bio_pages p ON p.account_id = h.account_id WHERE h.handle = $1 AND h.released_at IS NOT NULL AND p.published = true`,
+      [oldHandle.toLowerCase()],
+    );
+    if (!r) return null;
+    return new Date(r.released_at as string).getTime() + HANDLE_HOLD_DAYS * 86_400_000 > this.now().getTime() ? r.handle : null;
+  }
+
+  /** Saves the account's page. Handles are unique: another account's handle, or one held for its old owner, is refused. */
   async savePage(accountId: string, p: Omit<BioPage, "accountId" | "updatedAt">): Promise<{ ok: true } | { error: string }> {
     const taken = await this.q<{ account_id: string }>(`SELECT account_id FROM mcpx_bio_pages WHERE handle = $1`, [p.handle]);
     if (taken[0] && taken[0].account_id !== accountId) return { error: "That handle is taken. Pick another." };
+    const held = await this.handleHeldUntil(accountId, p.handle);
+    if (held) return { error: `That handle was in use until recently and stays reserved for its previous owner until ${held.toISOString().slice(0, 10)}. Pick another.` };
+    const before = await this.page(accountId);
     const at = this.at();
     try {
       await this.q(
@@ -120,6 +156,12 @@ export class BioStore {
       if (now && now.account_id !== accountId) return { error: "That handle is taken. Pick another." };
       throw e;
     }
+    // Remember who holds the handle now, and start the hold on the one given up.
+    await this.q(
+      `INSERT INTO mcpx_bio_handles (handle, account_id, released_at) VALUES ($1, $2, NULL) ON CONFLICT (handle) DO UPDATE SET account_id = EXCLUDED.account_id, released_at = NULL`,
+      [p.handle, accountId],
+    );
+    if (before && before.handle !== p.handle) await this.q(`UPDATE mcpx_bio_handles SET released_at = $3 WHERE handle = $1 AND account_id = $2`, [before.handle, accountId, at]);
     return { ok: true };
   }
 
