@@ -4,7 +4,7 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 88 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
+uses 100 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
 at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
 the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
@@ -497,6 +497,82 @@ Tables: `mcpx_bio_pages`, `mcpx_bio_links`, `mcpx_bio_events`
 (`src/linkbio/schema.ts`), created by the app on first use or by
 `pnpm db:migrate`. Deleting an account deletes its page, links and counts.
 
+## Individual and agency accounts
+
+At sign-up (email or Google) a person picks **Individual** (manages only
+their own account, sees no team features; every account made before this is
+Individual) or **Agency** (manages accounts for clients, with a team).
+
+- **The agency's creator is its admin, for good.** The admin adds a client
+  account for each client (Clients & team), invites team members by email,
+  and assigns each client to team members as **Editor** (changes settings,
+  connections, automations and posts) or **Viewer** (sees everything, changes
+  nothing; every form post is refused). A team member sees only the clients
+  assigned to them, in the top bar's picker; removing them from the team
+  takes all their clients away at once.
+- **A client is a full account of its own:** website, connections, MCP
+  access switch, tokens and connected apps, automations, link-in-bio, rank
+  tracker and reports. Under the hood it's a row in `mcpx_accounts` that
+  nobody signs in to (an address on the `.invalid` domain, no password), so
+  every feature keyed by account works per client without changes. The page
+  works on the client picked in the top bar (cookie `mcpx_ws`, checked
+  against the person's access on every request), and logs name the person.
+- Invite links work once, for 7 days, only for the invited address. Deleting
+  the admin's account deletes the agency's clients.
+- Tables: `mcpx_account_profiles`, `mcpx_workspaces`, `mcpx_agency_team`,
+  `mcpx_workspace_members`, `mcpx_workspace_invites` (`src/workspaces/`).
+
+## Google Business Profile (Growth > Business Profile)
+
+A **separate Google sign-in** that holds only `business.manage`, so the main
+Google connection stays read-only. In the dashboard: pick the location, read
+reviews and post or change replies, post updates ("What's new", with an
+optional button and photo), and see the last 28 days' views, calls, website
+clicks and directions. Pressing Reply or Post there acts at once; Claude's
+`gbp_review_reply`, `gbp_post_create` and the delete tools default to
+`dry_run: true`. Setup: the redirect URI `<DASHBOARD_URL>/connect/gbp/callback`
+on the Google OAuth client, the four Business Profile APIs enabled, and
+**Google's approval of the project's Business Profile API access** (until
+then every call fails with 403 or a zero quota).
+
+## Rank tracker (Growth > Rank tracker)
+
+Keywords (up to 100 per account) checked once a day on Google with the
+account's own DataForSEO balance: country or city, phone or computer, and
+how deep to look (top 10 to 100; about $0.002 per 10 results, so top 30 is
+about $0.18 a month per keyword; the page shows the monthly estimate and the
+last 30 days' spend). The table shows position, page, change over 7 and 30
+days and a 30-day line; each keyword has a history chart. "Check now" checks
+up to 15 keywords not yet checked today (5 times a day). Each keyword is
+tried once a day at most, so a missing connection or an empty balance isn't
+retried in a loop. Claude: `rank_tracked`, `rank_history` (free), and
+`rank_track` / `rank_untrack` (dry run first, with the monthly cost).
+
+## Client reports (Growth > Client reports)
+
+A branded monthly PDF for any of the last 12 months: Search Console (with
+clicks per day, top searches and pages), GA4 (with channels), Instagram (with
+top posts), Business Profile, the rank tracker and link-in-bio, each compared
+with the month before; a section that isn't connected says why. Download it,
+email it (up to 5 addresses, the person as Reply-To), or turn on the monthly
+email, which goes out in the first week of each month.
+
+- **Branding** (name, logo, two colours, footer) belongs to the agency, or to
+  an individual's own account, and is used for all its clients; only the
+  admin changes it. The logo is a public https PNG or JPEG under 1 MB,
+  downloaded once when saved (private and internal addresses refused,
+  redirects not followed) and kept decoded in the database.
+- The PDF is written by `src/pdf/writer.ts`, with no new dependency: the
+  standard Helvetica fonts, so characters outside Latin script (such as
+  Devanagari) and emoji print as "?".
+
+## Daily job
+
+`/api/cron/daily` (Vercel cron in `vercel.json`, once a day at 01:10 UTC,
+which the free plan allows) runs the rank tracker's checks, then the monthly
+report emails. It needs `CRON_SECRET`, which Vercel sends by itself. Work
+that doesn't fit in the function's 60 seconds is picked up the next day.
+
 ## Run locally
 
 ```bash
@@ -521,13 +597,17 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 88 tools |
+| `src/tools.ts` | Builds the server with all 100 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
 | `src/external/accountEnv.ts` | One account's connections → the tools' settings |
 | `src/external/config.ts`, `mail.ts`, `redis.ts` | Env and the Postgres pool, SMTP, Upstash REST client (and an in-memory one) |
 | `src/dashboard/` | The web app: sign-in and Google (`auth.ts`), routes (`handler.ts`), HTML (`pages.ts`) |
+| `src/workspaces/` | Individual and agency accounts, clients, team, assignments and the top bar's picker |
+| `src/gbp/`, `src/gbpTools.ts` | Google Business Profile: its own sign-in, reviews, replies, updates, performance |
+| `src/ranks/`, `src/rankTools.ts`, `src/dailyCron.ts` | Rank tracker and the daily job |
+| `src/clientReports/`, `src/pdf/writer.ts` | Branded monthly PDF reports and the PDF writer |
 | `src/linkbio/`, `src/linkbioTools.ts` | Link-in-bio: rules, tables, store, public page and editor, routes, and the `bio_*` tools |
 | `src/googleTools.ts`, `src/google/` | Search Console and GA4 |
 | `src/seoTools.ts`, `src/seo/` | PageSpeed, Bing, IndexNow, site audit, Clarity |
