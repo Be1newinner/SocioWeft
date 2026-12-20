@@ -1,21 +1,2 @@
-import { handleAutomationCron, readAutomationConfig } from "../src/automation/webhook.js";
-import { deps } from "../src/handler.js";
-import { DEFERRED_BODY, deferToQStash } from "../src/queue/qstash.js";
-
-/**
- * Vercel function at /api/automation-cron: runs due follow-ups and comments
- * queued by the hourly limit. Call it every few minutes with
- * `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends that header itself).
- */
-export async function GET(request: Request): Promise<Response> {
-  if (deferToQStash(request.url)) return new Response(JSON.stringify(DEFERRED_BODY), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-  let d;
-  try {
-    d = deps();
-  } catch (e) {
-    console.error(e);
-    return new Response("Not configured", { status: 500 });
-  }
-  const out = await handleAutomationCron(request.headers.get("authorization") ?? undefined, { store: d.store, config: d.config, automation: readAutomationConfig() });
-  return new Response(out.body, { status: out.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-}
+// Temporary: keeps a Vercel project whose Root Directory is still the repo root working. The real function is in apps/web/api. Delete this folder and the root vercel.json once the main app's Vercel project uses Root Directory apps/web.
+export { GET } from "../apps/web/api/automation-cron.js";

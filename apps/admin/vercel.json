@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [{ "source": "/((?!api/).*)", "destination": "/api/admin?route=$1" }],
+  "functions": {
+    "api/admin.ts": { "maxDuration": 15 }
+  }
+}

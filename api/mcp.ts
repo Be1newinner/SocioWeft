@@ -1,7 +1,2 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { handleMcp } from "../src/handler.js";
-
-/** Vercel function at /api/mcp (and /mcp, see vercel.json): the external MCP. */
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  await handleMcp(req, res, req.method === "POST" ? req.body : undefined);
-}
+// Temporary: keeps a Vercel project whose Root Directory is still the repo root working. The real function is in apps/web/api. Delete this folder and the root vercel.json once the main app's Vercel project uses Root Directory apps/web.
+export { default } from "../apps/web/api/mcp.js";

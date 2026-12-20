@@ -1,16 +1,2 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { DEFERRED_BODY, deferToQStash } from "../../src/queue/qstash.js";
-import { handlePublishCron } from "../../src/automation/publishCron.js";
-
-/**
- * Vercel cron (vercel.json, every 5 minutes): publishes the Instagram posts
- * whose time has come. Vercel sends `Authorization: Bearer <CRON_SECRET>`;
- * anything else is refused.
- */
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (deferToQStash(req.url)) {
-    res.status(200).json(DEFERRED_BODY);
-    return;
-  }
-  await handlePublishCron(req, res);
-}
+// Temporary: keeps a Vercel project whose Root Directory is still the repo root working. The real function is in apps/web/api. Delete this folder and the root vercel.json once the main app's Vercel project uses Root Directory apps/web.
+export { default } from "../../apps/web/api/cron/publish.js";

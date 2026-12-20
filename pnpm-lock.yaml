@@ -7,6 +7,80 @@ settings:
 importers:
 
   .:
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@vercel/node':
+        specifier: ^5.10.2
+        version: 5.10.2(rollup@4.71.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+
+  apps/admin:
+    dependencies:
+      '@socioweft/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@vercel/node':
+        specifier: ^5.10.2
+        version: 5.10.2(rollup@4.71.1)
+      pg-mem:
+        specifier: ^3.0.14
+        version: 3.0.14
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@edge-runtime/vm@3.2.0)(@types/node@22.20.8)(tsx@4.23.16)
+
+  apps/web:
+    dependencies:
+      '@socioweft/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@upstash/qstash':
+        specifier: ^2.13.0
+        version: 2.13.0
+      '@vercel/functions':
+        specifier: ^3.13.0
+        version: 3.13.0
+      pg:
+        specifier: ^8.23.1
+        version: 8.23.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.8
+        version: 22.20.8
+      '@types/pg':
+        specifier: ^8.23.1
+        version: 8.23.1
+      '@vercel/node':
+        specifier: ^5.10.2
+        version: 5.10.2(rollup@4.71.1)
+      pg-mem:
+        specifier: ^3.0.14
+        version: 3.0.14
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@edge-runtime/vm@3.2.0)(@types/node@22.20.8)(tsx@4.23.16)
+
+  packages/core:
     dependencies:
       '@anthropic-ai/sdk':
         specifier: ^1.23.0
@@ -35,9 +109,6 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
-      tsx:
-        specifier: ^4.23.16
-        version: 4.23.16
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -51,9 +122,6 @@ importers:
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1
-      '@vercel/node':
-        specifier: ^5.10.2
-        version: 5.10.2(rollup@4.71.1)
       pg-mem:
         specifier: ^3.0.14
         version: 3.0.14
