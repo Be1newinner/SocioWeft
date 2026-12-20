@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Db } from "../external/store.js";
+import type { ExternalStore } from "../external/store.js";
 import { ensureTables } from "../external/tables.js";
 import { BIO_SCHEMA } from "./schema.js";
 import { dayOf, KEEP_DAYS, lastDays, MAX_LINKS, THEMES, type Device, type Theme } from "./rules.js";
@@ -78,14 +78,14 @@ const toLink = (r: LinkRow): BioLink => ({ id: r.id, position: Number(r.position
 
 export class BioStore {
   constructor(
-    private readonly db: Db,
+    private readonly store: ExternalStore,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
   /** Creates the tables once per process (after the accounts table they refer to), then runs the query. */
   private async q<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<R[]> {
-    await ensureTables(this.db, "linkbio", BIO_SCHEMA);
-    return (await this.db.query<R>(sql, params)).rows;
+    await ensureTables(this.store, "linkbio", BIO_SCHEMA);
+    return (await this.store.parts().db.query<R>(sql, params)).rows;
   }
 
   private at = () => this.now().toISOString();

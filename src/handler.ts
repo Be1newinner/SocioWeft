@@ -8,6 +8,8 @@ import { resourceMetadataUrl, resourceUrl } from "./oauth/server.js";
 import { StoreGate } from "./gate.js";
 import { defaultHttp } from "./seo/http.js";
 import { BioStore } from "./linkbio/store.js";
+import { gbpClientFor } from "./gbp/api.js";
+import { RankStore } from "./ranks/store.js";
 import { buildServer } from "./tools.js";
 
 let cached: { store: ExternalStore; config: DashboardConfig; mailer: Mailer | null } | undefined;
@@ -102,7 +104,16 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body?
   const notReady = connections.site ? null : "Set this account's website first, on the external MCP's settings page (Your website).";
   const gate = new StoreGate(d.store, caller.accountId, caller.name, notReady);
   const http = defaultHttp();
-  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), bio: { store: new BioStore(d.store.parts().db), accountId: caller.accountId, origin: base } });
+  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), bio: { store: new BioStore(d.store), accountId: caller.accountId, origin: base },
+    ranks: { store: new RankStore(d.store), accountId: caller.accountId },
+    gbp: {
+      client: gbpClientFor(connections.gbp, d.config) ?? undefined,
+      location: connections.gbp?.location,
+      locationTitle: connections.gbp?.locations.find((l) => l.name === connections.gbp?.location)?.title,
+      locations: connections.gbp?.locations,
+      problem: connections.gbp && !d.config.google ? "Business Profile needs the app's Google sign-in (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) on this server." : undefined,
+    },
+  });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

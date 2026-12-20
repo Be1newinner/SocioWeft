@@ -139,6 +139,20 @@ export const SERVICES: Service[] = [
     tools: ["bio_page", "bio_stats"],
     access: ["read"],
   },
+  {
+    name: "Google Business Profile",
+    color: "#34a853",
+    what: "Reviews with replies, updates on Search and Maps, and how people found and contacted the business. Replies and posts are a dry run first.",
+    tools: ["gbp_locations", "gbp_reviews", "gbp_review_reply", "gbp_review_reply_delete", "gbp_posts", "gbp_post_create", "gbp_post_delete", "gbp_performance"],
+    access: ["read", "dry"],
+  },
+  {
+    name: "Rank tracker",
+    color: "#f5c451",
+    what: "Keywords checked on Google every day with your own DataForSEO balance: position, page, change over 7 and 30 days, and history.",
+    tools: ["rank_tracked", "rank_history", "rank_track", "rank_untrack"],
+    access: ["read", "dry", "paid"],
+  },
 ];
 
 const ACCESS: Record<Access, string> = { read: "Read only", dry: "Dry run first", paid: "Your own balance" };

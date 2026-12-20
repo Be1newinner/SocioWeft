@@ -5,6 +5,8 @@ import { currentTool, type ExternalGate } from "./gate.js";
 import { registerGoogleTools, type GoogleDeps } from "./googleTools.js";
 import { registerInstagramTools, type InstagramDeps } from "./instagramTools.js";
 import { registerLinkBioTools, type BioDeps } from "./linkbioTools.js";
+import { registerGbpTools, type GbpDeps } from "./gbpTools.js";
+import { registerRankTools, type RankDeps } from "./rankTools.js";
 import { registerMetaAdsTools } from "./metaAdsTools.js";
 import { defaultSeoDeps, registerSeoTools, type SeoDeps } from "./seoTools.js";
 
@@ -21,6 +23,10 @@ export interface Deps {
   instagram?: InstagramDeps;
   /** This account's link-in-bio page and its counts. Left out, the bio_* tools say it isn't available. */
   bio?: BioDeps;
+  /** The account's Google Business Profile connection. Left out, the gbp_* tools say it isn't connected. */
+  gbp?: GbpDeps;
+  /** This account's tracked keywords. Left out, the rank_* tools say they aren't available. */
+  ranks?: RankDeps;
 }
 
 const INSTRUCTIONS =
@@ -56,5 +62,7 @@ export function buildServer(deps: Deps): McpServer {
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
   registerLinkBioTools(server, deps.gate, deps.bio);
+  registerGbpTools(server, deps.gate, deps.gbp ?? {});
+  registerRankTools(server, deps.gate, deps.ranks);
   return server;
 }

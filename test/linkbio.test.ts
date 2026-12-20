@@ -68,7 +68,7 @@ describe("link-in-bio store", () => {
   beforeEach(() => {
     const db = newDb();
     store = new ExternalStore(db, new MemoryRedis(), new Sealer(KEY));
-    bio = new BioStore(db);
+    bio = new BioStore(store);
   });
 
   it("gives each handle to one account only", async () => {
@@ -174,7 +174,7 @@ describe("link-in-bio pages and clicks", () => {
   beforeEach(() => {
     db = newDb();
     store = new ExternalStore(db, new MemoryRedis(), new Sealer(KEY));
-    bio = new BioStore(db);
+    bio = new BioStore(store);
   });
   afterAll(() => server.close());
 
@@ -191,7 +191,7 @@ describe("link-in-bio pages and clicks", () => {
     const { a, cookie } = await signedIn();
     expect((await get("/links")).status).toBe(303); // signed out
     const editor = await (await get("/links", { cookie })).text();
-    expect(editor).toContain(`href="/links" aria-current="page"`);
+    expect(editor).toMatch(/href="\/links"[^>]*aria-current="page"/);
     expect(editor).toContain("Create page");
     expect((await get("/", { cookie }).then((r) => r.text()))).toContain(`href="/links"`);
 
@@ -307,7 +307,7 @@ describe("link-in-bio pages and clicks", () => {
 
 describe("bio_* tools", () => {
   async function connect(store: ExternalStore, accountId: string, origin = "https://mcp.example.com") {
-    const server = buildServer({ gate: new StoreGate(store, accountId, "Claude", "Set this account's website first."), bio: { store: new BioStore(store.parts().db), accountId, origin } });
+    const server = buildServer({ gate: new StoreGate(store, accountId, "Claude", "Set this account's website first."), bio: { store: new BioStore(store), accountId, origin } });
     const [x, y] = InMemoryTransport.createLinkedPair();
     await server.connect(x);
     const client = new Client({ name: "t", version: "1" });
@@ -320,7 +320,7 @@ describe("bio_* tools", () => {
   it("reads the page and its stats, behind the account's switch but without needing a website", async () => {
     const db = newDb();
     const store = new ExternalStore(db, new MemoryRedis(), new Sealer(KEY));
-    const bio = new BioStore(db);
+    const bio = new BioStore(store);
     const a = (await store.createAccount("a@x.com", { verified: true }))!;
     const client = await connect(store, a.id);
 

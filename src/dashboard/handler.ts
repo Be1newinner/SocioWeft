@@ -32,6 +32,9 @@ import { handleAutomation, trackedLink } from "./automation.js";
 import { landingPage } from "./landing.js";
 import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
 import { BioStore } from "../linkbio/store.js";
+import { handleBusiness } from "../gbp/routes.js";
+import { handleRanks } from "../ranks/routes.js";
+import { defaultHttp } from "../seo/http.js";
 import { handleWorkspaces, WORKSPACE_COOKIE } from "../workspaces/routes.js";
 import { cleanWorkspaceName, mayPost, WorkspaceStore, type Kind } from "../workspaces/store.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
@@ -389,7 +392,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
 
   // Link-in-bio: public pages (/l/<handle>) and counted link clicks (/l/<handle>/<link id>).
-  const bio = new BioStore(store.parts().db);
+  const bio = new BioStore(store);
   if (await handleBioPublic(req, res, route, query, { store, bio, base, ip })) return;
 
   // Link buttons in automation DMs: count the click, then go to the rule's link.
@@ -626,6 +629,20 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     await store.deleteAccount(me.id);
     return endSession("/login?n=deleted");
   }
+
+  // Google Business Profile: its own Google sign-in, reviews, replies and updates (src/gbp).
+  if (
+    await handleBusiness({
+      route, method, query, form: f, account, store, config, fetch: deps.fetch, cookies, stateCookie: STATE_COOKIE, canEdit: role !== "viewer",
+      cookie: (name, value, maxAge) => cookie(config, name, value, maxAge),
+      html: (status, body) => html(res, status, body),
+      redirect: (to, headers) => redirect(res, to, headers ?? {}),
+    })
+  )
+    return;
+
+  // Keyword rank tracker (src/ranks).
+  if (await handleRanks({ route, method, query, form: f, account, store, http: defaultHttp(), html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
 
   // Link-in-bio editor and stats (src/linkbio).
   if (await handleBioEditor({ req, route, method, query, form: f, account, store, bio, base, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;

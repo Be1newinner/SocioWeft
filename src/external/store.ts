@@ -113,9 +113,11 @@ export interface Connections {
   indexnow?: { key: string };
   /** Facebook Login for Business: a long-lived user token (about 60 days) and the Instagram professional accounts it reaches. */
   instagram?: { token: string; expiresAt: string | null; igUserId: string; username: string; accounts: { id: string; username: string; page: string }[]; connectedAt: string };
+  /** Google Business Profile: its own Google sign-in (business.manage only), apart from the read-only Google connection. location is accounts/…/locations/…. */
+  gbp?: { refreshToken: string; connectedAt: string; locations: { name: string; title: string; address?: string }[]; location?: string };
 }
 export type Service = keyof Connections;
-export const SERVICES: Service[] = ["site", "google", "bing", "clarity", "dataforseo", "pagespeed", "indexnow", "instagram"];
+export const SERVICES: Service[] = ["site", "google", "bing", "clarity", "dataforseo", "pagespeed", "indexnow", "instagram", "gbp"];
 
 const hash = (v: string) => createHash("sha256").update(v).digest("hex");
 

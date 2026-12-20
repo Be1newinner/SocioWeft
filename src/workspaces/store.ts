@@ -106,7 +106,7 @@ export class WorkspaceStore {
   }
 
   private async q<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<R[]> {
-    await ensureTables(this.db, "workspaces", WORKSPACE_SCHEMA);
+    await ensureTables(this.store, "workspaces", WORKSPACE_SCHEMA);
     return (await this.db.query<R>(sql, params)).rows;
   }
 
