@@ -38,7 +38,7 @@ export async function handleCompetitorCron(
   try {
     const summary = await runDailySnapshots({
       external: d.store,
-      competitors: new CompetitorStore(d.store.parts().db),
+      competitors: new CompetitorStore(d.store),
       meta: d.config.meta,
       deadline: now() + BUDGET_MS,
       clientFor: opts.clientFor,

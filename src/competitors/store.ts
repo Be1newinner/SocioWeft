@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { SCHEMA } from "../external/schema.js";
-import type { Db } from "../external/store.js";
+import type { Db, ExternalStore } from "../external/store.js";
 import { COMPETITOR_SCHEMA } from "./schema.js";
 import type { Discovered, Metrics } from "./discovery.js";
 
@@ -123,23 +122,30 @@ const SNAP_COLS = "competitor_id, day, followers, follows, media_count, posts_sa
 const migrated = new WeakMap<Db, Promise<void>>();
 
 export class CompetitorStore {
-  constructor(
-    private readonly db: Db,
-    /** The store's clock; pages and tools count days from it too. */
-    readonly now: () => Date = () => new Date(),
-  ) {}
+  private readonly db: Db;
+  private readonly query: <R = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<R[]>;
+  /** The external store's clock; pages and tools count days from it too. */
+  readonly now: () => Date;
+
+  /** Sits beside the external store, on its database, after its own tables exist. */
+  constructor(external: ExternalStore) {
+    const parts = external.parts();
+    this.db = parts.db;
+    this.query = parts.query;
+    this.now = parts.now;
+  }
 
   private async q<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<R[]> {
     let ready = migrated.get(this.db);
     if (!ready) {
       ready = (async () => {
-        for (const stmt of [...SCHEMA, ...COMPETITOR_SCHEMA]) await this.db.query(stmt);
+        for (const stmt of COMPETITOR_SCHEMA) await this.query(stmt);
       })();
       migrated.set(this.db, ready);
       ready.catch(() => migrated.delete(this.db));
     }
     await ready;
-    return (await this.db.query<R>(sql, params)).rows;
+    return this.query<R>(sql, params);
   }
 
   private at = () => this.now().toISOString();

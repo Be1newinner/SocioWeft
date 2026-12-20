@@ -102,7 +102,7 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body?
   const notReady = connections.site ? null : "Set this account's website first, on the external MCP's settings page (Your website).";
   const gate = new StoreGate(d.store, caller.accountId, caller.name, notReady);
   const http = defaultHttp();
-  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), competitors: { store: new CompetitorStore(d.store.parts().db), accountId: caller.accountId } });
+  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), competitors: { store: new CompetitorStore(d.store), accountId: caller.accountId } });
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => {
     void transport.close();

@@ -38,7 +38,7 @@ function clock(start = "2026-12-01T06:00:00Z") {
 function stores(c = clock()) {
   const db = newDb();
   const external = new ExternalStore(db, new MemoryRedis(), new Sealer(KEY), c.now);
-  return { db, external, competitors: new CompetitorStore(db, c.now), c };
+  return { db, external, competitors: new CompetitorStore(external), c };
 }
 
 type Profile = { followers: number; posts?: { id: string; like_count?: number; comments_count?: number; timestamp?: string }[] };

@@ -38,7 +38,7 @@ const ERRORS: Record<string, string> = {
 export async function handleCompetitorRoutes(route: string, method: string, form: Record<string, string>, query: URLSearchParams, d: CompetitorRouteDeps): Promise<boolean> {
   if (route !== "competitors" && !route.startsWith("competitors/")) return false;
   const { account, store } = d;
-  const competitors = new CompetitorStore(store.parts().db);
+  const competitors = new CompetitorStore(store);
   const who = account.email;
   const ig = async () => {
     const connections = await store.connections(account.id);
