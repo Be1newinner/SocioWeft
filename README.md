@@ -158,7 +158,7 @@ MCP.
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
-   | `CRON_SECRET` | Optional: protects `/api/automation-cron`, which sends follow-ups and queued DMs |
+   | `CRON_SECRET` | Protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/competitors` (daily competitor snapshots; required for those, at least 16 characters). Vercel Cron sends it as `Authorization: Bearer` by itself |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
@@ -498,6 +498,67 @@ with CSS (`:has()`), so the CSP is unchanged except that the builder page
 adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
 thumbnails.
 
+## Competitor tracking
+
+Insights > Competitors on the dashboard. Each account follows up to 10 rival
+Instagram **Business or Creator** accounts (personal and private accounts
+can't be read) and sees their followers, follower change over 7 and 30 days,
+posts in 30 days and engagement rate, with charts and their best and latest
+posts. Engagement rate is the average likes plus comments over the latest 12
+posts, as a share of followers; where an account hides likes, only comments
+count and the page says so.
+
+- **Data:** the Graph API's `business_discovery` field, on the account's own
+  connected Instagram (`instagram_basic` is enough). One call per competitor
+  per day; it counts against that Instagram account's hourly Graph limit.
+- **Daily job:** `GET /api/cron/competitors` with
+  `Authorization: Bearer <CRON_SECRET>`. `vercel.json` runs it daily at 00:30
+  UTC (06:00 IST), which Hobby plans allow. Each run works in small batches
+  for up to 45 seconds; each competitor is tried once per UTC day, so if a run
+  stops early, calling it again (more often on Pro, or from an outside
+  scheduler) finishes the rest and does nothing else.
+- **Now:** adding an account takes its first snapshot at once, and Refresh
+  takes a new one (twice an hour at most per competitor).
+- **Tables:** `mcpx_competitors`, `mcpx_competitor_snapshots` (one row per
+  day, about a year kept) and `mcpx_competitor_posts` (the newest 60), in
+  `src/competitors/schema.ts`. They go when the account is deleted.
+- **In Claude:** `ig_competitors`, `ig_competitor_history` and
+  `ig_competitor_track` (adds or removes a tracked account; posts nothing).
+
+## Post conversions (Insights > Post conversions)
+
+Which Instagram posts, DM automations and bio links led to visits, key
+events and revenue in the account's GA4 property (read only, the same
+Google connection). It works from UTM tags, one convention everywhere
+(`src/attribution/utm.ts`):
+
+| Tag | Value |
+|---|---|
+| `utm_source` | `instagram` |
+| `utm_medium` | `dm`, `bio`, `story` or `social` |
+| `utm_campaign` | `post_<media id>` when the link belongs to one post, else `sw_<medium>` |
+| `utm_content` | `rule_<id>` (a DM automation), `link_<id>` (a bio link) or a short label |
+
+Link buttons in DM automations get these tags when the DM is sent; a link
+the user already tagged with any `utm_` parameter stays as it is. A rule
+for exactly one post (or "next post", once bound) credits that post. The
+page also makes tracked links for story stickers and other places.
+
+The report reads GA4 sessions whose source is Instagram (`instagram`,
+`l.instagram.com`, `ig`…), by `sessionSource/Medium/CampaignName/ManualAdContent`
+(or the `firstUser…` versions), with sessions, users, engaged sessions, key
+events (all, or one such as `purchase`), transactions and revenue, then joins
+the posts (caption, link, thumbnail) and reach for the top posts.
+
+| Tool | What it does |
+|---|---|
+| `ig_conversions` | The report: totals (tagged, tagged by hand, untagged), by post, by DM automation or bio link, by medium |
+| `utm_link` | Adds the tags to a link, tied to a post if given; no outside call |
+
+What it can't show: visits from untagged links can't be traced to a post;
+purchases finished later in another browser than Instagram's in-app browser
+usually count as direct; revenue needs GA4 ecommerce purchase events.
+
 ## Run locally
 
 ```bash
@@ -538,5 +599,6 @@ to the OAuth client.
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `src/competitors/`, `src/competitorTools.ts`, `api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
 | `src/aivis/`, `src/aiVisibilityTools.ts`, `api/cron/ai-visibility.ts` | AI visibility: engines and costs (`engines.ts`), scoring (`score.ts`), tables (`store.ts`), daily job (`job.ts`, `cron.ts`), reports (`report.ts`), page (`page.ts`, `routes.ts`) and its two tools |
 | `src/local.ts` | Plain Node server for local runs or a VPS |

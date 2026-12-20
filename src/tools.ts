@@ -1,4 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { registerCompetitorTools, type CompetitorDeps } from "./competitorTools.js";
+import { registerAttributionTools } from "./attributionTools.js";
 import { registerAiVisibilityTools, type AiVisibilityDeps } from "./aiVisibilityTools.js";
 import { defaultDataForSeoDeps, registerDataForSeoTools, type DataForSeoDeps } from "./dataforseoTools.js";
 import { registerDataForSeoMoreTools } from "./dataforseoMoreTools.js";
@@ -19,6 +21,8 @@ export interface Deps {
   dataforseo?: DataForSeoDeps;
   /** The account's connected Instagram (and Meta Ads, on the same sign-in). Left out, the ig_* and ads_* tools say it isn't connected. */
   instagram?: InstagramDeps;
+  /** This account's tracked Instagram competitors (dashboard: Insights > Competitors). Left out, the competitor tools say they aren't available. */
+  competitors?: CompetitorDeps;
   /** This account's AI visibility tracking (dashboard: Insights > AI visibility). Left out, its tools say it isn't available. */
   aiVisibility?: AiVisibilityDeps;
 }
@@ -38,6 +42,9 @@ const INSTRUCTIONS =
   "The ads_* tools use the same Meta sign-in for Meta (Facebook and Instagram) ads: ads_accounts, ads_campaigns, ads_adsets, ads_ads, ads_insights, ads_audiences, ads_targeting_search and ads_preview only read. " +
   "ads_create_campaign, ads_create_adset, ads_create_ad, ads_update and ads_set_status default to dry_run: true; new campaigns, ad sets and ads are always created paused. " +
   "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise). " +
+  "ig_competitors and ig_competitor_history read the rival Instagram accounts this account tracks, from daily snapshots saved by the app (followers, growth, engagement, latest posts); " +
+  "ig_competitor_track adds or removes a tracked account in this app's own list and posts nothing. " +
+  "ig_conversions reads GA4 (read only) for the visits, key events and revenue that Instagram posts, DM automations and bio links led to, by their UTM tags; utm_link adds those tags to a link and makes no outside call. " +
   "ai_visibility reads this account's saved AI visibility checks (how often ChatGPT, Gemini and Google AI Overviews name the brand for its tracked prompts) and is free; " +
   "ai_visibility_prompts adds or removes tracked prompts in this app's list, spends nothing now, and tracking is turned on only on the dashboard.";
 
@@ -57,6 +64,8 @@ export function buildServer(deps: Deps): McpServer {
   registerDataForSeoMoreTools(server, deps.gate, dataforseo);
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
+  registerCompetitorTools(server, deps.gate, deps.competitors, deps.instagram ?? {});
+  registerAttributionTools(server, deps.gate, deps.google, deps.instagram ?? {});
   registerAiVisibilityTools(server, deps.gate, deps.aiVisibility);
   return server;
 }
