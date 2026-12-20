@@ -41,7 +41,7 @@ export const SERVICES: Service[] = [
   {
     name: "Instagram",
     color: "#d6249f",
-    what: "Profile, posts, stories, tags, reach and audience, hashtags and competitor lookups. Comments, mentions and Direct messages. Publish photos, reels, stories and carousels after a dry run.",
+    what: "Profile, posts, stories, tags, reach and audience, hashtags and competitor lookups. Comments, mentions and Direct messages. Publish photos, reels, stories and carousels after a dry run. Which posts and links led to sales in GA4.",
     tools: [
       "ig_profile",
       "ig_media",
@@ -64,6 +64,8 @@ export const SERVICES: Service[] = [
       "ig_messages",
       "ig_send_message",
       "ig_publish",
+      "ig_conversions",
+      "utm_link",
     ],
     access: ["read", "dry"],
   },

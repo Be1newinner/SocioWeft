@@ -151,7 +151,7 @@ export async function handleConversions(c: ConversionsCtx): Promise<boolean> {
 
   const [reportPart, media] = await Promise.all([
     (async () => {
-      if (gaProblem || !googleClient || !propertyId) return alert("error", `${gaProblem ?? "Connect Google and set your GA4 property under Settings."} Then come back here.`);
+      if (gaProblem || !googleClient || !propertyId) return alert("error", gaProblem ?? "Connect Google and set your GA4 property under Settings.");
       try {
         const r = await conversionReport(
           googleClient,

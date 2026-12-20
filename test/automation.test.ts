@@ -411,6 +411,19 @@ describe("dashboard: sidebar and automation pages", () => {
     expect((await post("/switch", { enabled: "1", back: "mcp" }, cookie)).headers.get("location")).toBe("/mcp-access?n=on");
   });
 
+  it("shows Reports > Post conversions, says what's missing, and makes tracked links", async () => {
+    const { cookie } = await signedIn();
+    expect(await get("/conversions")).toHaveProperty("status", 303);
+    const page = await get(`/conversions?url=${encodeURIComponent("https://acme.io/offer")}&medium=story&post=17900000000000001&label=Diwali`, cookie);
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain("cdninstagram.com");
+    const html = await page.text();
+    expect(html).toMatch(/href="\/conversions" class="sub" aria-current="page"/);
+    expect(html).toContain("Google connections aren&#39;t available on this server yet"); // no Google here: the report says why
+    expect(html).toContain("Ebook launch"); // the post picker lists recent posts
+    expect(html).toContain("https://acme.io/offer?utm_source=instagram&amp;utm_medium=story&amp;utm_campaign=post_17900000000000001&amp;utm_content=diwali");
+  });
+
   it("turns automation on, builds, edits, stops and deletes a rule, exports contacts, and counts link clicks", async () => {
     const { a, cookie } = await signedIn();
     expect(await (await get("/automation/instagram", cookie)).text()).toContain("Turn on automation");
