@@ -5,6 +5,7 @@ import { defaultHttp, type SeoHttp } from "../seo/http.js";
 import { checkAlerts } from "./alerts.js";
 import { collectWeekly, sourcesFor, type ReportSources } from "./collect.js";
 import { alertEmail, reportEmail } from "./email.js";
+import { WorkspaceStore } from "../workspaces/store.js";
 
 /**
  * The scheduled job (api/cron/reports.ts, once a day): sends the weekly
@@ -37,6 +38,11 @@ function sources(d: JobDeps, c: Connections): ReportSources {
   return d.sources ? d.sources(c) : sourcesFor(c, d.config);
 }
 
+/** Where an account's mail goes: its own address, or for an agency's client workspace the agency admin's. */
+async function mailTo(d: JobDeps, accountId: string): Promise<string | null> {
+  return (await new WorkspaceStore(d.store).contactEmails(accountId))[0] ?? null;
+}
+
 export type SendResult = { ok: true } | { ok: false; error: string };
 
 /** Builds and emails one account's weekly report to its own address. */
@@ -50,13 +56,15 @@ export async function sendWeeklyReport(d: JobDeps, accountId: string, opts: { ma
     return { ok: false, error };
   };
   if (!d.mailer) return fail("Email isn't set up on this server (SMTP), so reports can't be sent.");
+  const to = await mailTo(d, accountId);
+  if (!to) return fail("No email address to send this workspace's report to.");
   try {
     const report = await collectWeekly(sources(d, await d.store.connections(accountId)), now);
     if (report.sections.every((s) => s.problem)) return fail("Nothing to report yet: connect Google or Instagram first.");
     const mail = reportEmail(report, d.config.publicUrl);
-    await d.mailer.send(account.email, mail.subject, mail.text);
+    await d.mailer.send(to, mail.subject, mail.text);
     const missing = report.sections.filter((s) => s.problem).map((s) => s.title);
-    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target, outcome: "applied", params: { to: account.email, ...(missing.length ? { left_out: missing } : {}) } });
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target, outcome: "applied", params: { to, ...(missing.length ? { left_out: missing } : {}) } });
     return { ok: true };
   } catch (e) {
     return fail(message(e));
@@ -86,8 +94,10 @@ export async function runAccountAlerts(d: JobDeps, accountId: string, skipSlow =
   }
   const site = s.site ? new URL(s.site).hostname : "your website";
   const mail = alertEmail(site, result.alerts, d.config.publicUrl);
+  const to = await mailTo(d, accountId);
   try {
-    await d.mailer.send(account.email, mail.subject, mail.text);
+    if (!to) throw new Error("No email address to send this workspace's alerts to.");
+    await d.mailer.send(to, mail.subject, mail.text);
   } catch (e) {
     // The old state is kept, so the same alerts are tried again at the next check.
     await d.store.saveAlertState(accountId, row.state);
@@ -101,7 +111,7 @@ export async function runAccountAlerts(d: JobDeps, accountId: string, skipSlow =
     resource: "reports",
     target: "SEO alerts",
     outcome: "applied",
-    params: { to: account.email, alerts: result.alerts.length, kinds: [...new Set(result.alerts.map((a) => a.kind))] },
+    params: { to, alerts: result.alerts.length, kinds: [...new Set(result.alerts.map((a) => a.kind))] },
     error: problems,
   });
   return { sent: result.alerts.length };

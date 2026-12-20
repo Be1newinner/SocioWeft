@@ -3,9 +3,8 @@
  * llms.txt). One list, so every page says the same thing.
  *
  * `live: false` marks features still in review; they show a "Coming soon"
- * label. Set `live: true` when the feature ships. Today these are the ones in
- * PR #4 (link-in-bio, and the rank tracker, Google Business Profile, PDF
- * reports and workspaces being added to it).
+ * label. Set `live: true` when the feature ships. Every feature listed today
+ * has shipped.
  */
 
 export type AreaId = "instagram" | "search" | "reports" | "assistant" | "teams";
@@ -99,7 +98,7 @@ export const FEATURES: Feature[] = [
     title: "Link-in-bio page",
     outcome: "One page for your bio link, with every link you want to share, and a count of who taps what.",
     points: ["Your own address, ready in minutes", "Clicks per link, per day and per source", "No visitor's personal details stored"],
-    live: false,
+    live: true,
   },
   {
     id: "competitors",
@@ -122,8 +121,8 @@ export const FEATURES: Feature[] = [
     area: "search",
     title: "Rank tracker",
     outcome: "Track where you appear on Google for the keywords you care about, with the history to show progress.",
-    points: ["Positions saved over time", "Charts that show progress at a glance", "Your keywords, your country"],
-    live: false,
+    points: ["Positions checked every day and saved over time", "Charts that show progress at a glance", "Your keywords, your country, paid from your own data balance"],
+    live: true,
   },
   {
     id: "keywords",
@@ -153,9 +152,9 @@ export const FEATURES: Feature[] = [
     id: "business-profile",
     area: "search",
     title: "Google Business Profile",
-    outcome: "Keep an eye on your Google Business Profile, its reviews and how people find you on Maps.",
-    points: ["Your reviews and rating", "How people find you on Search and Maps", "Next to your other reports"],
-    live: false,
+    outcome: "Answer your Google reviews, publish updates and offers, and see how people find you on Search and Maps.",
+    points: ["Reply to reviews from one page", "Post updates, offers and events", "Calls, directions and website taps from Search and Maps"],
+    live: true,
   },
   {
     id: "conversions",
@@ -178,8 +177,8 @@ export const FEATURES: Feature[] = [
     area: "reports",
     title: "Branded PDF reports",
     outcome: "Send clients a clean PDF report with your own logo and colours.",
-    points: ["Search, website and Instagram in one report", "Your brand, not ours", "Ready to forward"],
-    live: false,
+    points: ["Search, website and Instagram in one report", "Your logo and colours, not ours", "Download it, email it, or have it sent every month"],
+    live: true,
   },
   {
     id: "claude",
@@ -202,8 +201,8 @@ export const FEATURES: Feature[] = [
     area: "teams",
     title: "Individual and Agency accounts",
     outcome: "Work on your own brand, or manage many clients with a workspace each and the right people in each one.",
-    points: ["A workspace per client", "Roles for your team", "Each client's data kept apart"],
-    live: false,
+    points: ["A workspace per client", "Invite your team and give each person the clients they look after", "Each client's data kept apart"],
+    live: true,
   },
 ];
 
@@ -224,7 +223,7 @@ export const FAQS: Faq[] = [
     q: "Will it post or reply without asking me?",
     a: "Only what you set up yourself, like a scheduled post or a comment-to-DM automation you switched on. When Claude wants to post, reply, send or spend, it shows you exactly what would happen first and waits for your yes.",
   },
-  { q: "Is my data safe?", a: "Each account is kept apart. Keys and sign-ins are encrypted, Google access is read only, and you can remove a connection or delete your account at any time." },
+  { q: "Is my data safe?", a: "Each account is kept apart. Keys and sign-ins are encrypted, Search Console and Analytics access is read only, Google Business Profile gets its own separate connection, and you can remove a connection or delete your account at any time." },
   { q: "How much does it cost?", a: "It's free while we're in early access. Some keyword lookups use your own DataForSEO balance, and the cost of each one is shown before you spend it." },
   { q: "Can an agency use it for many clients?", a: "Yes. Agency accounts keep each client in its own workspace, with its own connections, people and reports." },
   { q: "What is MCP?", a: "The Model Context Protocol is an open standard that lets AI apps like Claude use outside tools. Our MCP server is how Claude reads your accounts. You don't need to know how it works to use it." },

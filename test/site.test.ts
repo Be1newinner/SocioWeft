@@ -147,7 +147,7 @@ describe("public site and admin panel", () => {
     const home = await text(get("/"));
     expect(home).toContain('"@type":"SoftwareApplication"');
     expect(home).toContain('"@type":"FAQPage"');
-    expect(home).toContain("Coming soon");
+    expect(home).not.toContain("Coming soon"); // every listed feature has shipped
     expect(await text(get("/privacy"))).toContain("Limited Use");
   });
 

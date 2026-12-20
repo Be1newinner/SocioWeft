@@ -1,5 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Db, ExternalStore } from "../external/store.js";
+import { WORKSPACE_EMAIL_DOMAIN } from "../workspaces/schema.js";
+
+/** Leaves out agency client workspaces, which are accounts with made-up addresses. */
+const NOT_WORKSPACE = `email NOT LIKE '%@${WORKSPACE_EMAIL_DOMAIN}'`;
 
 /**
  * The public site's content and the owner's admin panel: blog posts, page
@@ -445,7 +449,8 @@ export class SiteStore {
   async accounts(o: { q?: string; limit?: number; offset?: number } = {}): Promise<{ rows: AccountRowView[]; total: number }> {
     const q = (o.q ?? "").trim().toLowerCase();
     const like = `%${q.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
-    const where = q ? `WHERE email LIKE $1` : "";
+    // Agency client workspaces are accounts too, with made-up addresses (src/workspaces); they aren't people, so they stay out.
+    const where = q ? `WHERE email LIKE $1 AND ${NOT_WORKSPACE}` : `WHERE ${NOT_WORKSPACE}`;
     const params = q ? [like] : [];
     const [{ n }] = await this.q<{ n: unknown }>(`SELECT COUNT(*) AS n FROM mcpx_accounts ${where}`, params);
     const limit = Math.min(o.limit ?? 50, 200);
@@ -499,17 +504,17 @@ export class SiteStore {
     const ago = (d: number) => new Date(now.getTime() - d * 86_400_000).toISOString();
     const count = async (sql: string, params: unknown[] = []) => Number((await this.q<{ n: unknown }>(sql, params))[0]?.n ?? 0);
     const [accounts, verified, mcpOn, disabled, new7, new30, calls7, posts, livePosts, unread, recent] = await Promise.all([
-      count(`SELECT COUNT(*) AS n FROM mcpx_accounts`),
-      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE verified = true`),
-      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE enabled = true`),
+      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE ${NOT_WORKSPACE}`),
+      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE verified = true AND ${NOT_WORKSPACE}`),
+      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE enabled = true AND ${NOT_WORKSPACE}`),
       count(`SELECT COUNT(*) AS n FROM mcpx_site_account_flags`),
-      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE created_at >= $1`, [ago(7)]),
-      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE created_at >= $1`, [ago(30)]),
+      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE created_at >= $1 AND ${NOT_WORKSPACE}`, [ago(7)]),
+      count(`SELECT COUNT(*) AS n FROM mcpx_accounts WHERE created_at >= $1 AND ${NOT_WORKSPACE}`, [ago(30)]),
       count(`SELECT COUNT(*) AS n FROM mcpx_activity_log WHERE tool IS NOT NULL AND at >= $1`, [ago(7)]),
       count(`SELECT COUNT(*) AS n FROM mcpx_site_posts`),
       count(`SELECT COUNT(*) AS n FROM mcpx_site_posts WHERE status = 'published' AND publish_at <= $1`, [now.toISOString()]),
       count(`SELECT COUNT(*) AS n FROM mcpx_site_messages WHERE read_at IS NULL`),
-      this.q<{ created_at: unknown }>(`SELECT created_at FROM mcpx_accounts WHERE created_at >= $1`, [ago(days)]),
+      this.q<{ created_at: unknown }>(`SELECT created_at FROM mcpx_accounts WHERE created_at >= $1 AND ${NOT_WORKSPACE}`, [ago(days)]),
     ]);
     const byDay = new Map<string, number>();
     for (let i = days - 1; i >= 0; i--) byDay.set(ago(i).slice(0, 10), 0);
