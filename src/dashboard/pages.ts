@@ -1,6 +1,7 @@
 import { MARKET_NAMES } from "../dataforseo/client.js";
 import type { Account, Connections, GrantRow, LogEntry, TokenRow } from "../external/store.js";
 import { LOGO_MARK } from "./brand.js";
+import { reportsSection, type ReportsView } from "./reports.js";
 
 /**
  * Plain server-rendered HTML: no scripts, forms post back to the same origin.
@@ -386,6 +387,8 @@ export interface HomeView {
   /** The server's Meta app is set up, so accounts can connect Instagram. */
   metaReady?: boolean;
   newToken?: { name: string; token: string } | null;
+  /** Weekly report and SEO alert settings (reports.ts). */
+  reports?: ReportsView;
   notice?: string | null;
   error?: string | null;
   /** Which page of the signed-in app (sidebar): dashboard (default), mcp or settings. */
@@ -644,7 +647,7 @@ export function homePage(v: HomeView): string {
     view === "mcp"
       ? `${accessPanel}${tokensSection}`
       : view === "settings"
-        ? `${websiteSection}${connectionsSection(list)}${accountSection}`
+        ? `${websiteSection}${connectionsSection(list)}${v.reports ? reportsSection(v.reports) : ""}${accountSection}`
         : `<div class="mast heroband">${hero}</div>${stepsBox}${logSection}`;
   return appShell({
     account: a,
