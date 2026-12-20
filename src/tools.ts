@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerCompetitorTools, type CompetitorDeps } from "./competitorTools.js";
+import { registerAttributionTools } from "./attributionTools.js";
 import { defaultDataForSeoDeps, registerDataForSeoTools, type DataForSeoDeps } from "./dataforseoTools.js";
 import { registerDataForSeoMoreTools } from "./dataforseoMoreTools.js";
 import { currentTool, type ExternalGate } from "./gate.js";
@@ -39,7 +40,8 @@ const INSTRUCTIONS =
   "ads_create_campaign, ads_create_adset, ads_create_ad, ads_update and ads_set_status default to dry_run: true; new campaigns, ad sets and ads are always created paused. " +
   "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise). " +
   "ig_competitors and ig_competitor_history read the rival Instagram accounts this account tracks, from daily snapshots saved by the app (followers, growth, engagement, latest posts); " +
-  "ig_competitor_track adds or removes a tracked account in this app's own list and posts nothing.";
+  "ig_competitor_track adds or removes a tracked account in this app's own list and posts nothing. " +
+  "ig_conversions reads GA4 (read only) for the visits, key events and revenue that Instagram posts, DM automations and bio links led to, by their UTM tags; utm_link adds those tags to a link and makes no outside call.";
 
 /** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram and Meta Ads. */
 export function buildServer(deps: Deps): McpServer {
@@ -58,5 +60,6 @@ export function buildServer(deps: Deps): McpServer {
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
   registerCompetitorTools(server, deps.gate, deps.competitors, deps.instagram ?? {});
+  registerAttributionTools(server, deps.gate, deps.google, deps.instagram ?? {});
   return server;
 }
