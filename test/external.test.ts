@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { checkPassword, googleConnect, googleEmail, hashPassword, makeSession, readSession, SESSION_COOKIE } from "../src/dashboard/auth.js";
@@ -177,6 +178,20 @@ describe("MCP endpoint", () => {
     expect((await store.recent(a.id)).map((e) => e.outcome).slice(0, 3)).toEqual(["blocked", "applied", "blocked"]);
   });
 
+  it("takes OAuth access tokens in the header only, for this server's /mcp only, and points clients to sign-in", async () => {
+    const res = await post(base, list);
+    expect(res.headers.get("www-authenticate")).toContain(`resource_metadata="${base.replace(/\/mcp$/, "")}/.well-known/oauth-protected-resource/mcp"`);
+    const a = (await store.createAccount("oauth@x.com", { verified: true }))!;
+    const code = { accountId: a.id, clientId: "c1", redirectUri: "https://claude.ai/cb", codeChallenge: "x".repeat(43), scope: "mcp" };
+    const mine = await store.issueGrant({ ...code, resource: base }, "Claude");
+    expect((await post(base, list, { authorization: `Bearer ${mine.access_token}` })).status).toBe(200);
+    expect((await post(`${base}?key=${mine.access_token}`, list)).status).toBe(401);
+    const other = await store.issueGrant({ ...code, resource: "https://elsewhere.example/mcp" }, "Claude");
+    expect((await post(base, list, { authorization: `Bearer ${other.access_token}` })).status).toBe(401);
+    for (const g of await store.listGrants(a.id)) await store.revokeGrant(a.id, g.id, a.email);
+    expect((await post(base, list, { authorization: `Bearer ${mine.access_token}` })).status).toBe(401);
+  });
+
   it("presentedToken reads a bearer token or ?key=", () => {
     expect(presentedToken({ headers: { authorization: "Bearer abc" }, url: "/mcp" })).toBe("abc");
     expect(presentedToken({ headers: {}, url: "/mcp?key=abc" })).toBe("abc");
@@ -245,7 +260,8 @@ describe("web app", () => {
       const chunks: Buffer[] = [];
       for await (const c of req) chunks.push(c as Buffer);
       let form: Form | undefined;
-      if (req.method === "POST") {
+      if (req.method === "POST" && String(req.headers["content-type"]).includes("json")) form = JSON.parse(Buffer.concat(chunks).toString()) as Form;
+      else if (req.method === "POST") {
         form = {};
         for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString())) {
           const had = form[k];
@@ -394,6 +410,88 @@ describe("web app", () => {
     expect((await post("/connections/instagram/settings", { ig: "999" }, cookie)).status).toBe(400);
     await post("/connections/instagram/remove", {}, cookie);
     expect((await store.connections(a.id)).instagram).toBeUndefined();
+  });
+
+  it("runs the OAuth flow: discovery, registration, sign-in, consent, PKCE code, rotating refresh tokens", async () => {
+    const meta = await (await get("/.well-known/oauth-protected-resource/mcp")).json();
+    expect(meta).toMatchObject({ resource: `${origin}/mcp`, authorization_servers: [origin] });
+    const as = await (await get("/.well-known/oauth-authorization-server")).json();
+    expect(as).toMatchObject({ issuer: origin, token_endpoint: `${origin}/token`, code_challenge_methods_supported: ["S256"] });
+
+    const postJson = (path: string, body: unknown) => fetch(origin + path, { method: "POST", headers: { "content-type": "application/json", origin: "https://claude.ai" }, body: JSON.stringify(body) });
+    expect((await postJson("/register", { redirect_uris: ["javascript:alert(1)"] })).status).toBe(400);
+    expect((await postJson("/register", { redirect_uris: ["http://evil.example/cb"] })).status).toBe(400);
+    const reg = await postJson("/register", { client_name: "Claude", redirect_uris: ["https://claude.ai/api/mcp/auth_callback"], token_endpoint_auth_method: "none" });
+    expect(reg.status).toBe(201);
+    const { client_id } = await reg.json();
+
+    const verifier = "v".repeat(50);
+    const challenge = createHash("sha256").update(verifier).digest("base64url");
+    const q = new URLSearchParams({ response_type: "code", client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", code_challenge: challenge, code_challenge_method: "S256", state: "st8", resource: `${origin}/mcp` });
+
+    // Not signed in: to the sign-in page, then back to the approval.
+    const out = await get(`/authorize?${q}`);
+    expect(out.headers.get("location")).toBe("/login");
+    const next = out.headers.get("set-cookie")!.match(/mcpx_next=[^;]+/)![0];
+    await store.createAccount("ana@acme.io", { verified: true, passwordHash: await hashPassword("a long enough password") });
+    const login = await post("/login", { email: "ana@acme.io", password: "a long enough password" }, next);
+    expect(login.headers.get("location")).toBe(`/authorize?${q}`);
+    const cookie = sessionFrom(login);
+
+    // Bad requests: unknown client and unregistered redirect never redirect; no PKCE goes back with an error.
+    expect((await get(`/authorize?${new URLSearchParams({ ...Object.fromEntries(q), client_id: "nope" })}`, cookie)).status).toBe(400);
+    expect((await get(`/authorize?${new URLSearchParams({ ...Object.fromEntries(q), redirect_uri: "https://evil.example/cb" })}`, cookie)).status).toBe(400);
+    const noPkce = new URLSearchParams(q);
+    noPkce.delete("code_challenge");
+    expect((await get(`/authorize?${noPkce}`, cookie)).headers.get("location")).toMatch(/^https:\/\/claude\.ai\/api\/mcp\/auth_callback\?.*error=invalid_request/);
+
+    const consent = await get(`/authorize?${q}`, cookie);
+    expect(await consent.text()).toContain("Allow Claude?");
+    expect(consent.headers.get("content-security-policy")).toContain("form-action 'self' https://claude.ai");
+    const denied = new URL((await post("/authorize", { ...Object.fromEntries(q), decision: "deny" }, cookie)).headers.get("location")!);
+    expect(denied.searchParams.get("error")).toBe("access_denied");
+    const back = new URL((await post("/authorize", { ...Object.fromEntries(q), decision: "allow" }, cookie)).headers.get("location")!);
+    expect(back.origin + back.pathname).toBe("https://claude.ai/api/mcp/auth_callback");
+    expect(back.searchParams.get("state")).toBe("st8");
+    expect(back.searchParams.get("iss")).toBe(origin);
+    const code = back.searchParams.get("code")!;
+
+    const token = (form: Record<string, string>) => fetch(`${origin}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+    const exchange = { grant_type: "authorization_code", code, client_id, redirect_uri: "https://claude.ai/api/mcp/auth_callback", code_verifier: verifier };
+    expect((await token({ ...exchange, client_id: "other" })).status).toBe(401);
+    const first = await token(exchange);
+    expect(first.status).toBe(200);
+    const t1 = await first.json();
+    expect(t1).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "mcp" });
+    expect(await store.checkAccessToken(t1.access_token)).toMatchObject({ name: "Claude", resource: `${origin}/mcp` });
+    expect((await token(exchange)).status).toBe(400); // a code works once
+
+    const t2 = await (await token({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id })).json();
+    expect(t2.refresh_token).not.toBe(t1.refresh_token);
+    expect(await store.checkAccessToken(t1.access_token)).toBeNull();
+    // Reusing an old refresh token means it leaked: the whole grant is revoked.
+    expect((await token({ grant_type: "refresh_token", refresh_token: t1.refresh_token, client_id })).status).toBe(400);
+    expect(await store.checkAccessToken(t2.access_token)).toBeNull();
+    expect((await token({ grant_type: "refresh_token", refresh_token: t2.refresh_token, client_id })).status).toBe(400);
+  });
+
+  it("rejects a wrong PKCE verifier, and lists and disconnects connected apps", async () => {
+    const { a, cookie } = await signedIn();
+    const c = await store.registerClient({ name: "Claude", redirectUris: ["https://claude.ai/cb"], authMethod: "client_secret_post" });
+    const challenge = createHash("sha256").update("r".repeat(43)).digest("base64url");
+    const code = await store.putCode({ accountId: a.id, clientId: c.clientId, redirectUri: "https://claude.ai/cb", codeChallenge: challenge, scope: "mcp", resource: `${origin}/mcp` });
+    const token = (form: Record<string, string>) => fetch(`${origin}/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+    expect((await token({ grant_type: "authorization_code", code, client_id: c.clientId, client_secret: "wrong", code_verifier: "r".repeat(43) })).status).toBe(401);
+    const code2 = await store.putCode({ accountId: a.id, clientId: c.clientId, redirectUri: "https://claude.ai/cb", codeChallenge: challenge, scope: "mcp", resource: `${origin}/mcp` });
+    expect((await token({ grant_type: "authorization_code", code: code2, client_id: c.clientId, client_secret: c.clientSecret!, code_verifier: "s".repeat(43) })).status).toBe(400);
+    const code3 = await store.putCode({ accountId: a.id, clientId: c.clientId, redirectUri: "https://claude.ai/cb", codeChallenge: challenge, scope: "mcp", resource: `${origin}/mcp` });
+    const ok = await (await token({ grant_type: "authorization_code", code: code3, client_id: c.clientId, client_secret: c.clientSecret!, code_verifier: "r".repeat(43) })).json();
+    const page = await (await get("/", cookie)).text();
+    expect(page).toContain("Connected apps");
+    expect(page).not.toContain(ok.access_token);
+    const [g] = await store.listGrants(a.id);
+    expect((await post("/apps/revoke", { id: g.id }, cookie)).headers.get("location")).toBe("/?n=appgone");
+    expect(await store.checkAccessToken(ok.access_token)).toBeNull();
   });
 
   it("changes the password (other sessions end) and deletes the account", async () => {

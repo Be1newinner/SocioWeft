@@ -43,6 +43,8 @@ export async function checkPassword(password: string, stored: string | null): Pr
 // ---------- Session cookie ----------
 export const SESSION_COOKIE = "mcpx_session";
 export const STATE_COOKIE = "mcpx_google_state";
+/** Where to go after signing in: an OAuth authorization request waiting for the account. */
+export const NEXT_COOKIE = "mcpx_next";
 export const SESSION_HOURS = 12;
 
 const sign = (secret: string, data: string) => createHmac("sha256", secret).update(data).digest("base64url");

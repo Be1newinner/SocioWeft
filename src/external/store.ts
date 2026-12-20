@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Redis } from "./redis.js";
 import { SCHEMA } from "./schema.js";
 
@@ -28,6 +28,44 @@ const RK = {
 /** The log keeps this many entries per account, newest first. */
 export const LOG_LIMIT = 1000;
 export const TOKEN_PREFIX = "shp_mcpx_";
+/** OAuth access and refresh tokens (header only, never in a URL). */
+export const ACCESS_PREFIX = "shp_mcpa_";
+export const REFRESH_PREFIX = "shp_mcpr_";
+export const ACCESS_SECONDS = 3600;
+export const REFRESH_SECONDS = 90 * 24 * 3600;
+
+export interface OAuthClient {
+  id: string;
+  name: string;
+  redirectUris: string[];
+  /** "none" for public clients (PKCE only), else client_secret_post or client_secret_basic. */
+  authMethod: "none" | "client_secret_post" | "client_secret_basic";
+}
+
+/** What an authorization code stands for, kept in Redis for a few minutes and used once. */
+export interface AuthCode {
+  accountId: string;
+  clientId: string;
+  redirectUri: string;
+  codeChallenge: string;
+  scope: string;
+  resource: string;
+}
+
+export interface GrantRow {
+  id: string;
+  clientName: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface IssuedTokens {
+  access_token: string;
+  token_type: "Bearer";
+  expires_in: number;
+  refresh_token: string;
+  scope: string;
+}
 
 export type Outcome = "read" | "dry_run" | "applied" | "failed" | "blocked";
 
@@ -216,6 +254,7 @@ export class ExternalStore {
     await this.q(`DELETE FROM mcpx_activity_log WHERE account_id = $1`, [id]);
     await this.q(`DELETE FROM mcpx_connections WHERE account_id = $1`, [id]);
     await this.q(`DELETE FROM mcpx_tokens WHERE account_id = $1`, [id]);
+    await this.q(`DELETE FROM mcpx_oauth_grants WHERE account_id = $1`, [id]);
     await this.q(`DELETE FROM mcpx_accounts WHERE id = $1`, [id]);
   }
 
@@ -234,6 +273,142 @@ export class ExternalStore {
     if (!id) return null;
     // Only the request that deletes it may use it, so two clicks can't both pass.
     return (await this.redis.cmd<number>(["DEL", key])) === 1 ? id : null;
+  }
+
+  // ---------- OAuth (MCP authorization) ----------
+  async registerClient(c: Omit<OAuthClient, "id">): Promise<{ clientId: string; clientSecret: string | null; issuedAt: number }> {
+    const clientId = `mcpc_${randomBytes(16).toString("base64url")}`;
+    const clientSecret = c.authMethod === "none" ? null : randomBytes(32).toString("base64url");
+    const at = this.at();
+    await this.q(`INSERT INTO mcpx_oauth_clients (id, secret_hash, name, redirect_uris, auth_method, created_at) VALUES ($1, $2, $3, $4, $5, $6)`, [
+      clientId,
+      clientSecret ? hash(clientSecret) : null,
+      c.name,
+      JSON.stringify(c.redirectUris),
+      c.authMethod,
+      at,
+    ]);
+    return { clientId, clientSecret, issuedAt: Math.floor(Date.parse(at) / 1000) };
+  }
+
+  async oauthClient(id: string): Promise<OAuthClient | null> {
+    if (!id || id.length > 100) return null;
+    const [r] = await this.q<{ id: string; name: string; redirect_uris: string; auth_method: OAuthClient["authMethod"] }>(`SELECT id, name, redirect_uris, auth_method FROM mcpx_oauth_clients WHERE id = $1`, [id]);
+    return r ? { id: r.id, name: r.name, redirectUris: JSON.parse(r.redirect_uris) as string[], authMethod: r.auth_method } : null;
+  }
+
+  /** True when the secret is this client's (constant time on the hashes). */
+  async clientSecretOk(id: string, secret: string): Promise<boolean> {
+    const [r] = await this.q<{ secret_hash: string | null }>(`SELECT secret_hash FROM mcpx_oauth_clients WHERE id = $1`, [id]);
+    if (!r?.secret_hash || !secret) return false;
+    const a = Buffer.from(r.secret_hash);
+    const b = Buffer.from(hash(secret));
+    return a.length === b.length && timingSafeEqual(a, b);
+  }
+
+  async putCode(code: AuthCode, seconds = 300): Promise<string> {
+    const token = randomBytes(32).toString("base64url");
+    await this.redis.cmd(["SET", RK.once("code", hash(token)), JSON.stringify(code), "EX", seconds]);
+    return token;
+  }
+
+  /** The code's details; each code works once. */
+  async takeCode(token: string): Promise<AuthCode | null> {
+    if (!token || token.length > 100) return null;
+    const key = RK.once("code", hash(token));
+    const v = await this.redis.cmd<string | null>(["GET", key]);
+    if (!v || (await this.redis.cmd<number>(["DEL", key])) !== 1) return null;
+    return JSON.parse(v) as AuthCode;
+  }
+
+  private newTokens(scope: string) {
+    const access = ACCESS_PREFIX + randomBytes(32).toString("base64url");
+    const refresh = REFRESH_PREFIX + randomBytes(32).toString("base64url");
+    const now = this.now().getTime();
+    return {
+      access,
+      refresh,
+      accessExpires: new Date(now + ACCESS_SECONDS * 1000).toISOString(),
+      refreshExpires: new Date(now + REFRESH_SECONDS * 1000).toISOString(),
+      out: { access_token: access, token_type: "Bearer" as const, expires_in: ACCESS_SECONDS, refresh_token: refresh, scope },
+    };
+  }
+
+  /** Approves an app for an account: a new grant with its first access and refresh tokens. */
+  async issueGrant(code: AuthCode, clientName: string): Promise<IssuedTokens> {
+    const t = this.newTokens(code.scope);
+    const id = randomBytes(12).toString("base64url");
+    await this.q(
+      `INSERT INTO mcpx_oauth_grants (id, account_id, client_id, client_name, scope, resource, access_hash, access_expires_at, refresh_hash, refresh_expires_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+      [id, code.accountId, code.clientId, clientName, code.scope, code.resource, hash(t.access), t.accessExpires, hash(t.refresh), t.refreshExpires, this.at()],
+    );
+    await this.log(code.accountId, { who: clientName, tool: null, resource: "settings", target: `app ${clientName}`, outcome: "applied", params: { connected: clientName } });
+    return t.out;
+  }
+
+  /**
+   * Trades a refresh token for new tokens (both rotate). A refresh token used
+   * twice means it leaked, so the whole grant is revoked.
+   */
+  async refreshGrant(refreshToken: string, clientId: string): Promise<IssuedTokens | null> {
+    if (!refreshToken.startsWith(REFRESH_PREFIX) || refreshToken.length > 100) return null;
+    const h = hash(refreshToken);
+    const [reused] = await this.q<{ id: string }>(`SELECT id FROM mcpx_oauth_grants WHERE prev_refresh_hash = $1 AND revoked_at IS NULL`, [h]);
+    if (reused) {
+      await this.q(`UPDATE mcpx_oauth_grants SET revoked_at = $2 WHERE id = $1`, [reused.id, this.at()]);
+      return null;
+    }
+    const [g] = await this.q<{ id: string; client_id: string; scope: string; refresh_expires_at: unknown; account_id: string }>(
+      `SELECT g.id, g.client_id, g.scope, g.refresh_expires_at, g.account_id FROM mcpx_oauth_grants g JOIN mcpx_accounts a ON a.id = g.account_id
+       WHERE g.refresh_hash = $1 AND g.revoked_at IS NULL AND a.verified = true`,
+      [h],
+    );
+    if (!g || g.client_id !== clientId || Date.parse(iso(g.refresh_expires_at)!) <= this.now().getTime()) return null;
+    const t = this.newTokens(g.scope);
+    await this.q(
+      `UPDATE mcpx_oauth_grants SET access_hash = $2, access_expires_at = $3, refresh_hash = $4, refresh_expires_at = $5, prev_refresh_hash = $6 WHERE id = $1`,
+      [g.id, hash(t.access), t.accessExpires, hash(t.refresh), t.refreshExpires, h],
+    );
+    return t.out;
+  }
+
+  /** The account and app an access token belongs to while it is live; stamps last use. */
+  async checkAccessToken(token: string): Promise<{ accountId: string; name: string; resource: string } | null> {
+    if (!token.startsWith(ACCESS_PREFIX) || token.length > 100) return null;
+    const h = hash(token);
+    const [g] = await this.q<{ id: string; account_id: string; client_name: string; resource: string; access_expires_at: unknown }>(
+      `SELECT g.id, g.account_id, g.client_name, g.resource, g.access_expires_at FROM mcpx_oauth_grants g JOIN mcpx_accounts a ON a.id = g.account_id
+       WHERE g.access_hash = $1 AND g.revoked_at IS NULL AND a.verified = true`,
+      [h],
+    );
+    if (!g || Date.parse(iso(g.access_expires_at)!) <= this.now().getTime()) return null;
+    await this.q(`UPDATE mcpx_oauth_grants SET last_used_at = $2 WHERE id = $1`, [g.id, this.at()]);
+    return { accountId: g.account_id, name: g.client_name, resource: g.resource };
+  }
+
+  async listGrants(accountId: string): Promise<GrantRow[]> {
+    const rows = await this.q<{ id: string; client_name: string; created_at: unknown; last_used_at: unknown }>(
+      `SELECT id, client_name, created_at, last_used_at FROM mcpx_oauth_grants WHERE account_id = $1 AND revoked_at IS NULL ORDER BY created_at DESC`,
+      [accountId],
+    );
+    return rows.map((r) => ({ id: r.id, clientName: r.client_name, createdAt: iso(r.created_at)!, lastUsedAt: iso(r.last_used_at) }));
+  }
+
+  /** Disconnects one of the account's apps; its tokens stop at once. */
+  async revokeGrant(accountId: string, id: string, by: string): Promise<boolean> {
+    const [g] = await this.q<{ client_name: string }>(`SELECT client_name FROM mcpx_oauth_grants WHERE id = $1 AND account_id = $2 AND revoked_at IS NULL`, [id, accountId]);
+    if (!g) return false;
+    await this.q(`UPDATE mcpx_oauth_grants SET revoked_at = $3 WHERE id = $1 AND account_id = $2`, [id, accountId, this.at()]);
+    await this.log(accountId, { who: by, tool: null, resource: "settings", target: `app ${g.client_name}`, outcome: "applied", params: { disconnected: g.client_name } });
+    return true;
+  }
+
+  /** RFC 7009: revokes the grant an access or refresh token belongs to, if it is this client's. */
+  async revokeByToken(token: string, clientId: string): Promise<void> {
+    if (token.length > 100) return;
+    const h = hash(token);
+    await this.q(`UPDATE mcpx_oauth_grants SET revoked_at = $3 WHERE (access_hash = $1 OR refresh_hash = $1) AND client_id = $2 AND revoked_at IS NULL`, [h, clientId, this.at()]);
   }
 
   // ---------- Switch ----------

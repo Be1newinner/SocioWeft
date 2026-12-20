@@ -3,7 +3,8 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { accountToolConfig, instagramDeps } from "./external/accountEnv.js";
 import { openStore, readDashboardConfig, type DashboardConfig } from "./external/config.js";
 import { openMailer, type Mailer } from "./external/mail.js";
-import type { ExternalStore } from "./external/store.js";
+import { ACCESS_PREFIX, type ExternalStore } from "./external/store.js";
+import { resourceMetadataUrl, resourceUrl } from "./oauth/server.js";
 import { StoreGate } from "./gate.js";
 import { defaultHttp } from "./seo/http.js";
 import { buildServer } from "./tools.js";
@@ -21,7 +22,17 @@ export function setDepsForTests(d: { store: ExternalStore; config: DashboardConf
   cached = d;
 }
 
-const unauthorized = { "www-authenticate": 'Bearer realm="shipsar-external-mcp"' };
+/** The app's own origin: DASHBOARD_URL, else the request's host (local runs). */
+function baseOf(config: DashboardConfig, req: IncomingMessage): string {
+  if (config.publicUrl) return new URL(config.publicUrl).origin;
+  const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? "http";
+  return `${proto}://${req.headers.host ?? "localhost"}`;
+}
+
+/** 401 with the pointer MCP clients follow to sign in with OAuth (RFC 9728). */
+const unauthorized = (base: string, error?: string) => ({
+  "www-authenticate": `Bearer realm="shipsar-external-mcp", resource_metadata="${resourceMetadataUrl(base)}"${error ? `, error="${error}"` : ""}`,
+});
 
 function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
   res.writeHead(status, { "content-type": "application/json", ...headers }).end(JSON.stringify(body));
@@ -33,9 +44,18 @@ function json(res: ServerResponse, status: number, body: unknown, headers: Recor
  * only a URL).
  */
 export function presentedToken(req: Pick<IncomingMessage, "headers" | "url">): string | null {
+  return tokenFrom(req)?.token ?? null;
+}
+
+/** The token and whether it came in the URL (legacy ?key=, which ends up in logs). */
+export function tokenFrom(req: Pick<IncomingMessage, "headers" | "url">): { token: string; inUrl: boolean } | null {
   const header = req.headers.authorization;
-  if (typeof header === "string" && header.startsWith("Bearer ")) return header.slice(7).trim() || null;
-  return new URL(req.url ?? "/", "http://localhost").searchParams.get("key")?.trim() || null;
+  if (typeof header === "string" && /^Bearer /i.test(header)) {
+    const token = header.slice(7).trim();
+    return token ? { token, inUrl: false } : null;
+  }
+  const key = new URL(req.url ?? "/", "http://localhost").searchParams.get("key")?.trim();
+  return key ? { token: key, inUrl: true } : null;
 }
 
 /**
@@ -53,16 +73,24 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body?
     console.error(e);
     return json(res, 500, { error: "Server is not configured. See mcp-server/README.md." });
   }
-  const token = presentedToken(req);
-  if (!token) return json(res, 401, { error: "Unauthorized" }, unauthorized);
-  let caller;
+  const base = baseOf(d.config, req);
+  const presented = tokenFrom(req);
+  if (!presented) return json(res, 401, { error: "Unauthorized" }, unauthorized(base));
+  const { token, inUrl } = presented;
+  let caller: { accountId: string; name: string } | null = null;
   try {
-    caller = await d.store.checkToken(token);
+    if (token.startsWith(ACCESS_PREFIX)) {
+      // OAuth access tokens: header only, and only for this server's /mcp.
+      const t = inUrl ? null : await d.store.checkAccessToken(token);
+      caller = t && t.resource === resourceUrl(base) ? { accountId: t.accountId, name: t.name } : null;
+    } else if (!inUrl || d.config.allowUrlTokens !== false) {
+      caller = await d.store.checkToken(token);
+    }
   } catch (e) {
     console.error("Token check failed:", e);
     return json(res, 503, { error: "Could not check the token." });
   }
-  if (!caller) return json(res, 401, { error: "Unauthorized" }, unauthorized);
+  if (!caller) return json(res, 401, { error: "invalid_token", error_description: "Missing, expired or revoked token. Connect again." }, unauthorized(base, "invalid_token"));
   if (req.method !== "POST") {
     return json(res, 405, { jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed. This server is stateless: POST only." }, id: null }, { allow: "POST" });
   }

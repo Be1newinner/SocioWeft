@@ -40,6 +40,18 @@ MCP.
   activity log (the last 1,000 calls: tool, arguments, result; never keys or
   answers). A token names its account; the tools then run only on that
   account's connections, never on another account's or the server's.
+- **Claude signs in with OAuth 2.1** (the MCP authorization spec). Add
+  `<DASHBOARD_URL>/mcp` as a custom connector; Claude finds the sign-in
+  through `/.well-known/oauth-protected-resource/mcp` and
+  `/.well-known/oauth-authorization-server`, registers itself (`/register`),
+  sends the account to `/authorize` to sign in and approve, and trades the code
+  at `/token` (PKCE S256 only). Access tokens last an hour, go only in the
+  `Authorization` header and only work for this server's `/mcp`; refresh tokens
+  last 90 days and rotate on every use, and a reused one revokes the app.
+  Only hashes are stored (`src/oauth/server.ts`, tables `mcpx_oauth_*`). Each
+  approval is listed under Connected apps and can be disconnected.
+  Header tokens (`Authorization: Bearer shp_mcpx_…`) remain for scripts;
+  `?key=` in the URL is legacy and goes away with `ALLOW_URL_TOKENS=false`.
 - **Connections are encrypted.** Each service's key or Google refresh token is
   stored with AES-256-GCM under `ENCRYPTION_KEY`, and never shown again on the
   page (only replace or remove).

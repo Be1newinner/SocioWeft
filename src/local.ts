@@ -37,7 +37,13 @@ createServer(async (req, res) => {
     return handleMcp(req, res, body);
   }
   let form: Form | undefined;
-  if (req.method === "POST") {
+  if (req.method === "POST" && String(req.headers["content-type"] ?? "").includes("application/json")) {
+    try {
+      form = JSON.parse(raw) as Form; // OAuth client registration
+    } catch {
+      return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "invalid_request", error_description: "Body must be JSON" }));
+    }
+  } else if (req.method === "POST") {
     form = {};
     for (const [k, v] of new URLSearchParams(raw)) {
       const had = form[k];

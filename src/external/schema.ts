@@ -49,4 +49,34 @@ export const SCHEMA = [
     error       TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS mcpx_activity_log_account_idx ON mcpx_activity_log (account_id, id)`,
+  // OAuth clients that registered themselves (RFC 7591), e.g. Claude. Only a hash of a client secret is kept.
+  `CREATE TABLE IF NOT EXISTS mcpx_oauth_clients (
+    id             TEXT PRIMARY KEY,
+    secret_hash    TEXT,
+    name           TEXT NOT NULL,
+    redirect_uris  TEXT NOT NULL,
+    auth_method    TEXT NOT NULL,
+    created_at     TIMESTAMPTZ NOT NULL
+  )`,
+  // One row per app an account approved: its current access and refresh token hashes (rotated on every refresh).
+  `CREATE TABLE IF NOT EXISTS mcpx_oauth_grants (
+    id                  TEXT PRIMARY KEY,
+    account_id          TEXT NOT NULL REFERENCES mcpx_accounts(id) ON DELETE CASCADE,
+    client_id           TEXT NOT NULL,
+    client_name         TEXT NOT NULL,
+    scope               TEXT NOT NULL,
+    resource            TEXT NOT NULL,
+    access_hash         TEXT,
+    access_expires_at   TIMESTAMPTZ,
+    refresh_hash        TEXT,
+    refresh_expires_at  TIMESTAMPTZ,
+    prev_refresh_hash   TEXT,
+    created_at          TIMESTAMPTZ NOT NULL,
+    last_used_at        TIMESTAMPTZ,
+    revoked_at          TIMESTAMPTZ
+  )`,
+  `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_account_idx ON mcpx_oauth_grants (account_id)`,
+  `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_access_idx ON mcpx_oauth_grants (access_hash)`,
+  `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_refresh_idx ON mcpx_oauth_grants (refresh_hash)`,
+  `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_prev_idx ON mcpx_oauth_grants (prev_refresh_hash)`,
 ];

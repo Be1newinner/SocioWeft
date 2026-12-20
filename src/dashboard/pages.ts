@@ -1,5 +1,5 @@
 import { MARKET_NAMES } from "../dataforseo/client.js";
-import type { Account, Connections, LogEntry, TokenRow } from "../external/store.js";
+import type { Account, Connections, GrantRow, LogEntry, TokenRow } from "../external/store.js";
 import { LOGO_MARK } from "./brand.js";
 
 /**
@@ -314,6 +314,33 @@ export function resetPage(token: string, error?: string | null): string {
   );
 }
 
+export interface ConsentView {
+  account: Account;
+  clientName: string;
+  redirectUri: string;
+  /** The authorization request, posted back with the decision. */
+  params: Record<string, string>;
+  enabled: boolean;
+}
+
+/** The OAuth approval screen. */
+export function consentPage(v: ConsentView): string {
+  const u = new URL(v.redirectUri);
+  const where = u.protocol === "https:" || u.protocol === "http:" ? u.host : u.protocol.replace(/:$/, " app");
+  const hidden = Object.entries(v.params)
+    .map(([k, val]) => `<input type="hidden" name="${esc(k)}" value="${esc(val)}">`)
+    .join("");
+  return authShell(
+    "Allow access",
+    `<div><h2>Allow ${esc(v.clientName)}?</h2><p class="soft" style="margin-top:8px">It wants to use your Shipsar MCP tools as <strong>${esc(v.account.email)}</strong>, then return to <span class="mono">${esc(where)}</span>.</p></div>
+    <div class="keyline small" style="display:grid;gap:6px"><span>It can use the tools for the services you've connected, under your switch and activity log.</span><span>It never sees your keys or password. You can disconnect it any time under Connected apps.</span></div>
+    ${v.enabled ? "" : `<div class="alert error" role="alert"><span>MCP access is switched off on your account. The app can connect, but every tool call is refused until you turn access on.</span></div>`}
+    <form method="post" action="/authorize">${hidden}<input type="hidden" name="decision" value="allow"><button class="btn primary block" type="submit">Allow</button></form>
+    <form method="post" action="/authorize">${hidden}<input type="hidden" name="decision" value="deny"><button class="btn block" type="submit">Cancel</button></form>
+    <p class="alt small">Only allow apps you've just added yourself, such as a Claude connector.</p>`,
+  );
+}
+
 export function messagePage(title: string, text: string, link = { href: "/login", label: "Sign in" }): string {
   return authShell(title, `<div><h2>${esc(title)}</h2><p style="margin-top:10px">${esc(text)}</p></div><p><a class="btn primary" href="${esc(link.href)}">${esc(link.label)}</a></p>`);
 }
@@ -322,6 +349,10 @@ export interface HomeView {
   account: Account;
   mcpUrl: string;
   tokens: TokenRow[];
+  /** Apps (e.g. Claude) connected with OAuth. */
+  apps?: GrantRow[];
+  /** ?key= in the URL still works (legacy). */
+  allowUrlTokens?: boolean;
   log: LogEntry[];
   connections: Connections;
   googleReady: boolean;
@@ -492,7 +523,7 @@ export function homePage(v: HomeView): string {
       ${list
         .map((s) => `<li><a href="#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
         .join("")}
-    </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${activeTokens}</b> active ${activeTokens === 1 ? "token" : "tokens"}</span></p></nav>`;
+    </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${(v.apps ?? []).length + activeTokens}</b> connected ${(v.apps ?? []).length + activeTokens === 1 ? "app" : "apps"}</span></p></nav>`;
 
   const hero = `<div class="wrap hero" id="access"><div>
       <p class="state">${lamp(a.enabled ? "on" : "off")}MCP access is ${a.enabled ? "on" : "off"}</p>
@@ -507,7 +538,7 @@ export function homePage(v: HomeView): string {
   const steps: [string, string, boolean][] = [
     ["#site", "Set your website", Boolean(site)],
     ["#connections", "Connect a service", live > 0],
-    ["#tokens", "Make a connector token", activeTokens > 0],
+    ["#tokens", "Connect Claude", activeTokens > 0 || (v.apps ?? []).length > 0],
     ["#access", "Turn access on", a.enabled],
   ];
   const stepsBox = steps.every(([, , done]) => done)
@@ -522,8 +553,18 @@ export function homePage(v: HomeView): string {
   const fresh = v.newToken
     ? `<div class="fresh" role="status"><p><strong>Copy the token for ${esc(v.newToken.name)} now.</strong> It isn't shown again; only a hash is kept.</p>
         <input readonly value="${esc(v.newToken.token)}" aria-label="New token">
-        <p class="small soft">Connector URL: <span class="mono">${esc(v.mcpUrl)}?key=${esc(v.newToken.token)}</span></p></div>`
+        <p class="small soft">Send it in a header, never in a URL. Claude Code:</p>
+        <div class="keyline small"><span class="mono">claude mcp add --transport http shipsar ${esc(v.mcpUrl)} --header "Authorization: Bearer ${esc(v.newToken.token)}"</span></div></div>`
     : "";
+  const apps = v.apps ?? [];
+  const appRows = apps.length
+    ? `<div class="table"><table><thead><tr><th>App</th><th>Connected</th><th>Last used</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${apps
+        .map(
+          (g) =>
+            `<tr><td data-label="App"><strong>${esc(g.clientName)}</strong></td><td data-label="Connected" class="num">${esc(when(g.createdAt))}</td><td data-label="Last used" class="num">${esc(when(g.lastUsedAt))}</td><td class="wide"><form method="post" action="/apps/revoke"><input type="hidden" name="id" value="${esc(g.id)}"><button class="btn danger" type="submit">Disconnect</button></form></td></tr>`,
+        )
+        .join("")}</tbody></table></div>`
+    : `<div class="empty">No apps connected yet. Add the connector URL in Claude and approve it here.</div>`;
   const tokenRows = v.tokens.length
     ? `<div class="table"><table><thead><tr><th>Name</th><th>Token</th><th>Made</th><th>Last used</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${v.tokens
         .map(
@@ -531,10 +572,14 @@ export function homePage(v: HomeView): string {
             `<tr><td data-label="Name"><strong>${esc(t.name)}</strong></td><td data-label="Token" class="mono">${esc(t.prefix)}…</td><td data-label="Made" class="num">${esc(when(t.createdAt))}</td><td data-label="Last used" class="num">${esc(when(t.lastUsedAt))}</td><td data-label="Status">${t.revokedAt ? `<span><span class="tag off">Revoked</span><span class="small soft" style="display:block;margin-top:3px;white-space:nowrap">${esc(when(t.revokedAt))}</span></span>` : `<span class="tag on">Active</span>`}</td><td class="wide">${t.revokedAt ? "" : `<form method="post" action="/tokens/revoke"><input type="hidden" name="id" value="${esc(t.id)}"><button class="btn danger" type="submit">Revoke</button></form>`}</td></tr>`,
         )
         .join("")}</tbody></table></div>`
-    : `<div class="empty">No tokens yet. Make one for each place you use Claude.</div>`;
-  const tokensSection = `<section class="panel" id="tokens"><header><h2>Connector tokens</h2><p>Each Claude connector signs in with its own token. Revoke a token to cut that connector off.</p></header>
-      <div class="body"><div class="keyline small"><span class="soft">Connector URL</span><span class="mono">${esc(v.mcpUrl)}?key=TOKEN</span></div>
-      <form method="post" action="/tokens"><div class="fields">${field("Token name", `<input name="name" maxlength="60" required placeholder="Claude on my laptop">`)}<button class="btn primary" type="submit">Make token</button></div></form>
+    : `<div class="empty">No tokens. You only need one for Claude Code or scripts.</div>`;
+  const tokensSection = `<section class="panel" id="tokens"><header><h2>Connect Claude</h2><p>Claude signs in with OAuth: no token to copy. Approve each app once; disconnect it any time.</p></header>
+      <div class="body"><div class="keyline small"><span class="soft">Connector URL</span><span class="mono">${esc(v.mcpUrl)}</span></div>
+      <p class="small soft">Claude: Settings &gt; Connectors &gt; Add custom connector, paste the URL, then press Connect and allow it here. Claude Code: <span class="mono">claude mcp add --transport http shipsar ${esc(v.mcpUrl)}</span>, then <span class="mono">/mcp</span> to sign in.</p>
+      <h3 style="margin-top:6px">Connected apps</h3>${appRows}
+      <h3 style="margin-top:10px">Header tokens <span class="soft small" style="font-weight:500">for scripts and Claude Code without OAuth</span></h3>
+      ${v.allowUrlTokens !== false && v.tokens.some((t) => !t.revokedAt) ? `<div class="alert error" role="alert" style="margin:0"><span>Putting a token in the URL (<span class="mono">?key=</span>) still works but is unsafe: URLs end up in logs. Switch those connectors to OAuth, then revoke the token.</span></div>` : ""}
+      <form method="post" action="/tokens"><div class="fields">${field("Token name", `<input name="name" maxlength="60" required placeholder="Deploy script">`)}<button class="btn" type="submit">Make token</button></div></form>
       ${fresh}${tokenRows}</div></section>`;
 
   const logSection = `<section class="panel" id="activity"><header><h2>Activity</h2><p>${v.log.length ? `The latest ${v.log.length} ${v.log.length === 1 ? "entry" : "entries"} (the log keeps 1,000). ` : ""}Tool arguments only, never keys or answers.</p></header>

@@ -8,6 +8,7 @@ import type { FetchLike } from "../gate.js";
 import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { listSites } from "../google/searchConsole.js";
 import { metaAuthUrl, metaConnect } from "../instagram/graph.js";
+import { checkAuthorize, formActionSource, handleOAuthApi } from "../oauth/server.js";
 import {
   checkPassword,
   cookie,
@@ -17,6 +18,7 @@ import {
   hashPassword,
   makeSession,
   MAX_PASSWORD,
+  NEXT_COOKIE,
   MIN_PASSWORD,
   parseCookies,
   readSession,
@@ -26,7 +28,7 @@ import {
   type GoogleFlow,
 } from "./auth.js";
 import { landingPage } from "./landing.js";
-import { checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
+import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
 
 /**
  * The external MCP's web app: anyone can sign up (Google, or email and
@@ -53,6 +55,7 @@ const NOTICES: Record<string, string> = {
   on: "MCP access is on.",
   off: "MCP access is off. Every tool call is now refused.",
   revoked: "Token revoked. Connectors using it stop working on their next call.",
+  appgone: "App disconnected. Its access stops at once; it must ask you again to reconnect.",
   password: "Password saved. Other sessions were signed out.",
   site: "Website saved.",
   saved: "Connection saved.",
@@ -163,14 +166,28 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const emailReady = Boolean(mailer && !setupProblem);
   const authOpts = { googleReady, emailReady, setupProblem };
 
-  const startSession = (a: Account) =>
-    redirect(res, "/", { "set-cookie": [cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, a.id, a.sessionVersion), SESSION_HOURS * 3600), cookie(config, STATE_COOKIE, "", 0)] });
+  // After signing in, go back to a waiting OAuth approval (only ever /authorize on this app).
+  const startSession = (a: Account) => {
+    let next = "/";
+    try {
+      const n = decodeURIComponent(cookies[NEXT_COOKIE] ?? "");
+      if (n.startsWith("/authorize?")) next = n;
+    } catch {
+      // a broken cookie just means home
+    }
+    return redirect(res, next, {
+      "set-cookie": [cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, a.id, a.sessionVersion), SESSION_HOURS * 3600), cookie(config, STATE_COOKIE, "", 0), cookie(config, NEXT_COOKIE, "", 0)],
+    });
+  };
   const endSession = (to: string) => redirect(res, to, { "set-cookie": cookie(config, SESSION_COOKIE, "", 0) });
 
   const sendVerify = async (a: Account) => {
     const t = await store.makeOnce("verify", a.id, VERIFY_SECONDS);
     await mailer!.send(a.email, "Confirm your email for Shipsar external MCP", `Confirm your email to start using your account:\n\n${base}/verify?t=${t}\n\nThe link works once, for 24 hours. If you didn't sign up, ignore this email.`);
   };
+
+  // OAuth endpoints for machines (discovery, registration, tokens): called from other origins, so before the form check.
+  if (await handleOAuthApi(req, res, route, raw as Record<string, unknown>, { store, base, ip })) return;
 
   if (method === "POST" && !sameOrigin(config, req)) return html(res, 403, "Refused: this form must be sent from the app's own pages.");
 
@@ -306,16 +323,22 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const session = readSession(config.sessionSecret, cookies[SESSION_COOKIE]);
   const account = session ? await store.account(session.accountId) : null;
   if (!account || !account.verified || account.sessionVersion !== session!.version) {
+    if (route === "authorize" && method === "GET") {
+      // Sign in first, then come back to this approval.
+      const back = new URLSearchParams(query);
+      back.delete("route");
+      return redirect(res, "/login", { "set-cookie": [cookie(config, SESSION_COOKIE, "", 0), cookie(config, NEXT_COOKIE, encodeURIComponent(`/authorize?${back}`), 600)] });
+    }
     return method === "GET" ? endSession("/login") : endSession("/login?e=state");
   }
   const who = account.email;
 
   const home = async (extra: Partial<HomeView> = {}, status = 200) => {
-    const [tokens, log, connections] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id)]);
+    const [tokens, log, connections, apps] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id)]);
     return html(
       res,
       status,
-      homePage({ account, mcpUrl: `${base}/mcp`, tokens, log, connections, googleReady, metaReady, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -325,6 +348,41 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   };
 
   if (route === "" && method === "GET") return home();
+
+  // OAuth approval: an app (e.g. Claude) asks to use this account's tools.
+  if (route === "authorize") {
+    const get = (k: string) => (method === "GET" ? query.get(k) : (f[k] ?? null)) || null;
+    const checked = await checkAuthorize(store, get, base);
+    if ("fatal" in checked) return html(res, 400, messagePage("Can't connect this app", checked.fatal, { href: "/", label: "Go to your account" }));
+    if ("redirect" in checked) return redirect(res, checked.redirect);
+    const r = checked.ok;
+    if (method === "GET") {
+      const params: Record<string, string> = {};
+      for (const k of ["client_id", "redirect_uri", "response_type", "code_challenge", "code_challenge_method", "state", "scope", "resource"]) {
+        const v = query.get(k);
+        if (v !== null) params[k] = v;
+      }
+      const csp = SECURITY_HEADERS["content-security-policy"].replace("form-action 'self'", `form-action 'self' ${formActionSource(r.redirectUri)}`);
+      return html(res, 200, consentPage({ account, clientName: r.client.name, redirectUri: r.redirectUri, params, enabled: account.enabled }), { "content-security-policy": csp });
+    }
+    if (method === "POST") {
+      const u = new URL(r.redirectUri);
+      if (r.state) u.searchParams.set("state", r.state);
+      u.searchParams.set("iss", base);
+      if (f.decision !== "allow") {
+        u.searchParams.set("error", "access_denied");
+        u.searchParams.set("error_description", "The account owner didn't allow it.");
+        return redirect(res, u.toString());
+      }
+      u.searchParams.set("code", await store.putCode({ accountId: account.id, clientId: r.client.id, redirectUri: r.redirectUri, codeChallenge: r.codeChallenge, scope: r.scope, resource: r.resource }));
+      return redirect(res, u.toString());
+    }
+  }
+
+  if (route === "apps/revoke" && method === "POST") {
+    if (!(await store.revokeGrant(account.id, (f.id ?? "").slice(0, 40), who))) return home({ error: "No such app." }, 404);
+    return redirect(res, "/?n=appgone");
+  }
 
   if (route === "site" && method === "POST") {
     const url = cleanSiteUrl(f.url ?? "");
