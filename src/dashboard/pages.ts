@@ -655,7 +655,7 @@ export function homePage(v: HomeView): string {
 }
 
 export type HomeTab = "dashboard" | "mcp" | "settings";
-export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions";
+export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions" | "ai-visibility";
 
 const NAV_ICON: Record<NavItem, string> = {
   dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -666,6 +666,7 @@ const NAV_ICON: Record<NavItem, string> = {
   "automation-inbox": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 10.5l2-7h10l2 7v4.5H2zM2 10.5h4l1 2h4l1-2h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   competitors: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 15.5h13M4.5 12.5V9M9 12.5V4.5M13.5 12.5V7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
   "reports-conversions": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15V9M7.5 15V5M12 15v-4M16 3l-4.5 4.5-2.5-2L3 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  "ai-visibility": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l1.6 3.9 3.9 1.6-3.9 1.6L9 13.5l-1.6-3.9L3.5 8l3.9-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 12.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg>`,
 };
 
 /** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram, Insights > Competitors) and the page. */
@@ -678,7 +679,7 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
       <form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
     <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}
       <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
-      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}</nav>
+      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}</nav>
     <main class="main"><div class="wrap">${o.main}
       <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
   );

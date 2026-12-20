@@ -31,6 +31,7 @@ import {
 import { handleAutomation, trackedLink } from "./automation.js";
 import { handleCompetitorRoutes } from "../competitors/routes.js";
 import { handleConversions } from "./conversions.js";
+import { handleAiVisibilityRoutes } from "../aivis/routes.js";
 import { landingPage } from "./landing.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
@@ -604,6 +605,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
     if (await handleConversions({ res, route, method, query, account, store, config, fetch: deps.fetch, html, cspWithInstagramImages })) return;
   }
+
+  // Insights > AI visibility (src/aivis/routes.ts).
+  if (await handleAiVisibilityRoutes(route, method, f, query, { account, store, all, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
 
   return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));
 }
