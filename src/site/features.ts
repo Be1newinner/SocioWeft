@@ -105,7 +105,7 @@ export const FEATURES: Feature[] = [
     title: "Competitor tracking",
     outcome: "Follow up to ten rival accounts and see how fast they grow and which of their posts land.",
     points: ["Followers and engagement saved every day", "Growth over 7 and 30 days", "Their best and latest posts in one view"],
-    live: false,
+    live: true,
   },
   {
     id: "search-traffic",
@@ -145,7 +145,7 @@ export const FEATURES: Feature[] = [
     title: "AI visibility tracking",
     outcome: "Find out whether ChatGPT, Gemini and Google's AI answers mention your brand, and watch it change over time.",
     points: ["Your own list of questions to check", "Which sources the answers cite", "A spending cap you set"],
-    live: false,
+    live: true,
   },
   {
     id: "business-profile",
@@ -161,7 +161,7 @@ export const FEATURES: Feature[] = [
     title: "Post-to-sale report",
     outcome: "See which posts, automations and bio links led to visits, sign-ups and sales on your website.",
     points: ["Links tagged for you automatically", "Visits, key events and revenue from Google Analytics", "Says plainly what the numbers can't show"],
-    live: false,
+    live: true,
   },
   {
     id: "weekly-reports",
@@ -169,7 +169,7 @@ export const FEATURES: Feature[] = [
     title: "Weekly email and alerts",
     outcome: "A short weekly summary of search, website and Instagram in your inbox, and an email the day something breaks.",
     points: ["This week against last week", "Alerts for ranking drops, pages falling out of Google and slow pages", "Thresholds you choose"],
-    live: false,
+    live: true,
   },
   {
     id: "pdf-reports",
