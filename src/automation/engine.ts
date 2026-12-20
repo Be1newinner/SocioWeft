@@ -1,5 +1,6 @@
 import type { ExternalStore } from "../external/store.js";
 import type { FetchLike } from "../gate.js";
+import { dmUtm, tagUrl } from "../attribution/utm.js";
 import { GraphError } from "../instagram/graph.js";
 import { buttonMessage, Messenger, quickReplyMessage, textMessage, type Button, type OutMessage } from "./messenger.js";
 import { cleanEmail, cleanPhone, fill, matchesText, type Rule, type Trigger } from "./rules.js";
@@ -323,8 +324,11 @@ export class Engine {
   private async linkMessage(route: Route, rule: Rule, igsid: string, text: string): Promise<OutMessage> {
     if (!rule.config.link.buttons.length) return textMessage(text);
     const buttons: Button[] = [];
+    // UTM tags let GA4 credit the post and rule (src/attribution/utm.ts); links already tagged by hand stay as they are.
+    const utm = dmUtm(rule);
     for (const b of rule.config.link.buttons) {
-      const url = this.d.publicUrl ? `${this.d.publicUrl}/r/${await this.d.auto.makeLink(route.accountId, route.igUserId, rule.id, igsid, b.url)}` : b.url;
+      const dest = tagUrl(b.url, utm);
+      const url = this.d.publicUrl ? `${this.d.publicUrl}/r/${await this.d.auto.makeLink(route.accountId, route.igUserId, rule.id, igsid, dest)}` : dest;
       buttons.push({ type: "web_url", title: b.title, url });
     }
     return buttonMessage(text, buttons);

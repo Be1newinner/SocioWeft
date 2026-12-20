@@ -50,9 +50,9 @@ function authHeader(creds: { login: string; password: string }) {
 }
 
 /** Statuses DataForSEO gives a queued task that isn't finished yet. */
-const PENDING = new Set([40601, 40602]);
+export const PENDING = new Set([40601, 40602]);
 
-async function send(http: SeoHttp, creds: { login: string; password: string }, path: string, tasks: Json[] | undefined, timeoutMs: number) {
+export async function send(http: SeoHttp, creds: { login: string; password: string }, path: string, tasks: Json[] | undefined, timeoutMs: number) {
   const auth = authHeader(creds);
   const res = await http.fetch(`${DATAFORSEO_API}${path}`, {
     method: tasks ? "POST" : "GET",
