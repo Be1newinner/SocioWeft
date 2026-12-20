@@ -1,4 +1,5 @@
 import { LOGO_MARK } from "./brand.js";
+import { LEGAL_LINKS } from "./legal.js";
 import { brand, esc, STYLE } from "./pages.js";
 
 /**
@@ -10,7 +11,7 @@ import { brand, esc, STYLE } from "./pages.js";
  */
 
 export const SKILLS_REPO = "https://github.com/shipsar/claude_skills";
-const CONTACT = "https://www.shipsar.com/contact";
+const CONTACT = "/contact";
 
 type Access = "read" | "dry" | "paid";
 interface Service {
@@ -26,43 +27,95 @@ export const SERVICES: Service[] = [
   {
     name: "Google Search Console",
     color: "#f7931e",
-    what: "Clicks, impressions, CTR and position by query, page, country and device. URL inspection and sitemaps.",
-    tools: ["gsc_search_analytics", "gsc_inspect_url", "gsc_list_sitemaps", "gsc_list_sites"],
+    what: "Clicks, impressions, CTR and position by query, page, country and device. URL inspection, one page or twenty, and sitemaps.",
+    tools: ["gsc_search_analytics", "gsc_inspect_url", "gsc_inspect_urls", "gsc_list_sitemaps", "gsc_list_sites"],
     access: ["read"],
   },
   {
     name: "Google Analytics 4",
     color: "#e92d6c",
-    what: "Any report by any dimension and metric, key events, and who is on the site right now.",
-    tools: ["ga_run_report", "ga_key_events", "ga_realtime", "ga_list_fields"],
+    what: "Any report by any dimension and metric, pivot tables, funnels, key events, who is on the site right now, and your properties' settings.",
+    tools: ["ga_run_report", "ga_pivot_report", "ga_funnel_report", "ga_key_events", "ga_realtime", "ga_list_fields", "ga_check_compatibility", "ga_list_properties", "ga_property_details"],
     access: ["read"],
   },
   {
     name: "Instagram",
     color: "#d6249f",
-    what: "Profile, posts, reach and views, account insights, competitor lookups and comments. Reply, hide and publish after a dry run.",
-    tools: ["ig_profile", "ig_media", "ig_media_insights", "ig_account_insights", "ig_lookup", "ig_comments", "ig_comment_reply", "ig_comment_hide", "ig_publish"],
+    what: "Profile, posts, stories, tags, reach and audience, hashtags and competitor lookups. Comments, mentions and Direct messages. Publish photos, reels, stories and carousels after a dry run.",
+    tools: [
+      "ig_profile",
+      "ig_media",
+      "ig_media_details",
+      "ig_stories",
+      "ig_tagged_media",
+      "ig_media_insights",
+      "ig_account_insights",
+      "ig_audience",
+      "ig_lookup",
+      "ig_hashtag_media",
+      "ig_comments",
+      "ig_comment_reply",
+      "ig_comment_post",
+      "ig_comment_hide",
+      "ig_comment_delete",
+      "ig_comments_toggle",
+      "ig_mention_reply",
+      "ig_conversations",
+      "ig_messages",
+      "ig_send_message",
+      "ig_publish",
+    ],
+    access: ["read", "dry"],
+  },
+  {
+    name: "Meta Ads",
+    color: "#4a7cff",
+    what: "Ad accounts, campaigns, ad sets, ads and their results by day, age, place or placement. Create paused campaigns and boost Instagram posts after a dry run.",
+    tools: ["ads_accounts", "ads_campaigns", "ads_adsets", "ads_ads", "ads_insights", "ads_audiences", "ads_targeting_search", "ads_preview", "ads_create_campaign", "ads_create_adset", "ads_create_ad", "ads_update", "ads_set_status"],
     access: ["read", "dry"],
   },
   {
     name: "Bing Webmaster Tools",
     color: "#9d8cff",
-    what: "Bing search traffic, crawl issues and backlinks for your verified sites.",
-    tools: ["bing_search_stats", "bing_crawl_issues", "bing_backlinks", "bing_list_sites"],
-    access: ["read"],
+    what: "Bing search traffic, crawl issues, backlinks, free keyword research and index status. Submit pages and sitemaps after a dry run.",
+    tools: ["bing_search_stats", "bing_query_details", "bing_keyword_research", "bing_crawl_issues", "bing_url_info", "bing_backlinks", "bing_sitemaps", "bing_site_settings", "bing_list_sites", "bing_submit_urls", "bing_submit_sitemap"],
+    access: ["read", "dry"],
   },
   {
     name: "DataForSEO",
     color: "#f5c451",
-    what: "Keyword volume and ideas, live SERPs, rank checks, competitors, backlinks, and whether AI answers mention you.",
-    tools: ["keyword_volume", "keyword_ideas", "serp_check", "rank_check", "ranked_keywords", "competitors", "backlinks_summary", "ai_answer_check", "ai_answer_results", "dataforseo_account", "dataforseo_find_location"],
+    what: "Keyword volume, ideas, difficulty and intent, live SERPs, rank checks, competitors and keyword gaps, top pages, Google Trends, backlinks, Business Profiles, brand mentions, and whether AI answers mention you.",
+    tools: [
+      "keyword_volume",
+      "keyword_ideas",
+      "keyword_difficulty",
+      "search_intent",
+      "serp_check",
+      "rank_check",
+      "ranked_keywords",
+      "competitors",
+      "keyword_gap",
+      "domain_overview",
+      "top_pages",
+      "google_trends",
+      "page_audit",
+      "backlinks_summary",
+      "backlinks_list",
+      "business_profile",
+      "domain_technologies",
+      "brand_mentions",
+      "ai_answer_check",
+      "ai_answer_results",
+      "dataforseo_account",
+      "dataforseo_find_location",
+    ],
     access: ["paid", "dry"],
   },
   {
-    name: "PageSpeed Insights",
+    name: "PageSpeed and Chrome UX Report",
     color: "#8fb3d9",
-    what: "Core Web Vitals from real users and a Lighthouse run, for mobile or desktop.",
-    tools: ["pagespeed_check"],
+    what: "Core Web Vitals from real users, with six months of history, and a Lighthouse run, for mobile or desktop.",
+    tools: ["pagespeed_check", "crux_history"],
     access: ["read"],
   },
   {
@@ -264,7 +317,7 @@ export interface LandingOpts {
 
 export function landingPage(o: LandingOpts): string {
   const title = "Shipsar MCP: search, analytics and Instagram tools for Claude";
-  const description = `Connect Google Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed and Instagram to Claude: ${TOOL_COUNT} tools on your own accounts, plus ${SKILL_COUNT} free Claude skills on GitHub.`;
+  const description = `Connect Google Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed, Instagram and Meta Ads to Claude: ${TOOL_COUNT} tools on your own accounts, plus ${SKILL_COUNT} free Claude skills on GitHub.`;
   const start = o.signedIn ? `<a class="btn primary" href="/">Open your dashboard</a>` : `<a class="btn primary" href="/signup">Create a free account ${ARROW}</a>`;
 
   const top = `<header class="l-top"><div class="wrap">${brand("/about")}
@@ -343,14 +396,14 @@ claude plugin install web-skills@shipsar-skills</pre><small>Or copy a skill fold
     <div class="who-grid">
       <div class="who-card"><span class="n">Companies</span><h3>Your numbers, one question away</h3><p>Marketing, founders and developers ask Claude instead of opening five dashboards.</p><ul><li>A token per person or tool</li><li>Activity log for every call</li><li>Off switch for the whole account</li></ul></div>
       <div class="who-card"><span class="n">Agencies</span><h3>One account per client</h3><p>Keep each client's Google, Instagram and keys apart, with their own log and tokens.</p><ul><li>No keys shared between clients</li><li>Paid DataForSEO calls bill the client's balance</li><li>Dry runs before anything public</li></ul></div>
-      <div class="who-card"><span class="n">Integration partners</span><h3>Build on an open standard</h3><p>Shipsar MCP speaks the Model Context Protocol over HTTP, so it works with any MCP client. Want your service connected, or our skills in your product?</p><ul><li>Streamable HTTP, stateless, bearer tokens</li><li>Skills are plain folders anyone can install</li><li><a href="${CONTACT}" rel="noopener">Talk to us about an integration</a></li></ul></div>
+      <div class="who-card"><span class="n">Integration partners</span><h3>Build on an open standard</h3><p>Shipsar MCP speaks the Model Context Protocol over HTTP, so it works with any MCP client. Want your service connected, or our skills in your product?</p><ul><li>Streamable HTTP, stateless, bearer tokens</li><li>Skills are plain folders anyone can install</li><li><a href="${CONTACT}">Talk to us about an integration</a></li></ul></div>
     </div>
     <div class="closer"><h2>Give Claude your data, not your passwords.</h2><p>Sign up free, connect what you use, and ask your first question in minutes.</p>
-      <div class="ctas">${start}<a class="btn" href="${CONTACT}" rel="noopener">Talk to Shipsar</a></div></div>
+      <div class="ctas">${start}<a class="btn" href="${CONTACT}">Talk to Shipsar</a></div></div>
   </div></section>`;
 
   const foot = `<footer class="l-foot"><div class="wrap">${brand("/about")}<nav aria-label="Footer">
-    <a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a><a href="#tools">Tools</a><a href="${SKILLS_REPO}" rel="noopener">Skills on GitHub</a><a href="https://www.shipsar.com" rel="noopener">shipsar.com</a></nav>
+    <a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a><a href="#tools">Tools</a><a href="${SKILLS_REPO}" rel="noopener">Skills on GitHub</a>${LEGAL_LINKS.map((l) => `<a href="${l.href}">${l.label}</a>`).join("")}<a href="https://www.shipsar.com" rel="noopener">shipsar.com</a></nav>
     <span>© ${new Date().getFullYear()} Shipsar</span></div></footer>`;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

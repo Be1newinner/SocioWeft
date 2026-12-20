@@ -119,7 +119,7 @@ describe("ig_* tools", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
 
     const done = data(await client.callTool({ name: "ig_publish", arguments: { kind: "image", image_url: "https://cdn.acme.io/a.jpg", caption: "Hi", dry_run: false } }));
-    expect(done).toEqual({ published: true, media_id: "post1", permalink: "https://www.instagram.com/p/abc/" });
+    expect(done).toEqual({ published: true, kind: "image", media_id: "post1", permalink: "https://www.instagram.com/p/abc/" });
     const create = calls.find((c) => c.method === "POST" && c.url.pathname.endsWith("/17841/media"))!;
     expect(create.body.get("image_url")).toBe("https://cdn.acme.io/a.jpg");
     expect(calls.find((c) => c.url.pathname.endsWith("/media_publish"))!.body.get("creation_id")).toBe("c1");

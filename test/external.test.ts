@@ -238,8 +238,8 @@ describe("web app", () => {
   let server: Server;
   let origin: string;
   let store: ExternalStore;
-  let mail: { to: string; subject: string; text: string }[];
-  const mailer: Mailer = { send: async (to, subject, text) => void mail.push({ to, subject, text }) };
+  let mail: { to: string; subject: string; text: string; replyTo?: string }[];
+  const mailer: Mailer = { send: async (to, subject, text, opts) => void mail.push({ to, subject, text, ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}) }) };
   const googleFetch = async (url: string, init?: RequestInit) => {
     // Meta: code -> short token -> long-lived token -> the Pages with their Instagram accounts.
     if (url.startsWith("https://graph.facebook.com/")) {
@@ -516,6 +516,40 @@ describe("web app", () => {
     const { cookie } = await signedIn();
     expect(await (await get("/about", cookie)).text()).toContain("Open your dashboard");
     expect(await (await get("/", cookie)).text()).toContain("Connections");
+  });
+
+  it("shows the privacy, terms and data deletion pages to anyone, linked from the landing page", async () => {
+    for (const [path, words] of [
+      ["/privacy", "Limited Use"],
+      ["/terms", "dry run"],
+      ["/data-deletion", "Business integrations"],
+    ] as const) {
+      const res = await get(path);
+      expect(res.status).toBe(200);
+      const page = await res.text();
+      expect(page).toContain(words);
+      expect(page).toContain("info@shipsar.com");
+      expect(page).not.toContain("<script");
+    }
+    const landing = await (await get("/about")).text();
+    for (const path of ["/privacy", "/terms", "/data-deletion", "/contact"]) expect(landing).toContain(`href="${path}"`);
+  });
+
+  it("emails contact messages to the developer with the visitor as reply-to, and stops spam", async () => {
+    expect(await (await get("/contact")).text()).toContain('name="message"');
+    const sent = await post("/contact", { message: "Can you add YouTube analytics?", email: "Visitor@Example.com", phone: "+91 98765 43210" });
+    expect(sent.headers.get("location")).toBe("/contact?n=sent");
+    expect(mail).toEqual([{ to: "info@shipsar.com", subject: "Shipsar MCP contact: visitor@example.com", text: expect.stringContaining("Can you add YouTube analytics?"), replyTo: "visitor@example.com" }]);
+    expect(mail[0].text).toContain("+91 98765 43210");
+
+    const bad = await post("/contact", { message: "short", email: "nope" });
+    expect(bad.status).toBe(400);
+    expect(await bad.text()).toContain("at least 10 characters");
+    expect((await post("/contact", { message: "Buy cheap followers now", email: "bot@spam.io", website: "x" })).headers.get("location")).toBe("/contact?n=sent");
+    expect((await post("/contact", { message: "Hello from elsewhere", email: "a@b.io" }, "", "https://evil.example")).status).toBe(403);
+    for (let i = 0; i < 3; i++) await post("/contact", { message: `Second question ${i}`, email: "visitor@example.com" });
+    expect((await post("/contact", { message: "One more question", email: "visitor@example.com" })).status).toBe(429);
+    expect(mail).toHaveLength(3);
   });
 
   it("sends security headers and escapes what it shows", async () => {

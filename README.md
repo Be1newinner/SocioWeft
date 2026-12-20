@@ -2,11 +2,14 @@
 
 A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
-Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram, sets its
-website, makes connector tokens, and then uses 36 tools from Claude on its own
-data. Visitors who aren't signed in see a public landing page at `/` (always
+Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
+Ads on the same sign-in), sets its website, makes connector tokens, and then
+uses 86 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
 at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
-the free Claude skills at https://github.com/shipsar/claude_skills.
+the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
+can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
+instructions URL for Meta's app settings) and `/contact`, a form that emails
+the developer (`src/dashboard/legal.ts`).
 
 It is completely separate from the admin panel: its own Vercel project, its
 own Postgres database (not the admin panel's `crm_public`), its own Upstash
@@ -63,12 +66,15 @@ MCP.
   Login for Business with the app's login configuration (`META_CONFIG_ID`,
   a user access token). The long-lived token lasts about 60 days and Meta
   can't renew it from the server, so the dashboard shows the expiry and the
-  account reconnects. `ig_profile`, `ig_media`, `ig_media_insights`,
-  `ig_account_insights`, `ig_lookup` and `ig_comments` read;
-  `ig_comment_reply`, `ig_comment_hide` and `ig_publish` default to
-  `dry_run: true`. Instagram tools don't need the website to be set. Until
-  Meta's App Review grants Advanced Access, only people with a role on the
-  Meta app (admins, developers, testers) can connect.
+  account reconnects. Every `ig_*` tool that publishes, comments, deletes,
+  moderates or sends a Direct message defaults to `dry_run: true`; the rest
+  only read. The `ads_*` tools use the same sign-in for the account's Meta ad
+  accounts: reads run at once, and creating or changing anything defaults to
+  `dry_run: true`, with new campaigns, ad sets and ads always created
+  **paused**, so nothing is spent until `ads_set_status` turns one on.
+  Instagram and Ads tools don't need the website to be set. Until Meta's App
+  Review grants Advanced Access, only people with a role on the Meta app
+  (admins, developers, testers) can connect.
 - **Safe to crawl.** The website must be a public domain name (no IP address,
   port, localhost or internal name), because the site audit and the IndexNow
   key check fetch it from this server. The audit never follows a redirect to
@@ -76,6 +82,11 @@ MCP.
 - **Accounts pay their own way.** DataForSEO calls charge the account's own
   DataForSEO balance; Clarity and PageSpeed use its own token and key.
 - **Deleting an account** removes its tokens, connections and log at once.
+- **Contact form.** `/contact` takes a message, an email and an optional
+  phone number, and emails them to `CONTACT_EMAIL` (default
+  `info@shipsar.com`) with Reply-To set to the visitor, so you answer by
+  replying. Nothing is stored. It needs SMTP, has a hidden spam trap, and
+  allows 5 messages an hour per IP and 3 per email address.
 
 ## Set up (once, for the app)
 
@@ -105,8 +116,10 @@ MCP.
    and one for `ENCRYPTION_KEY`. Keep `ENCRYPTION_KEY` safe and never change
    it: without it saved connections can't be read.
 3. **Google OAuth client** (Google Cloud → APIs & Services):
-   - Enable the **Google Search Console API** and the **Google Analytics Data
-     API** in the project.
+   - Enable the **Google Search Console API**, the **Google Analytics Data
+     API** and the **Google Analytics Admin API** (for `ga_list_properties` and
+     `ga_property_details`) in the project. All are read with the same
+     `analytics.readonly` and `webmasters.readonly` scopes.
    - OAuth consent screen: External, app name `Shipsar MCP`, support email,
      your privacy policy and terms URLs, scopes `openid`, `email`,
      `webmasters.readonly`, `analytics.readonly`. Publish it. The two read-only
@@ -116,8 +129,22 @@ MCP.
    - Credentials → Create credentials → OAuth client ID → **Web application**.
      Authorised redirect URIs: `https://<app address>/login/google/callback`
      and `https://<app address>/connect/google/callback`.
-4. **SMTP** for confirmation and reset emails (any provider; a no-reply
-   mailbox on your domain is best). Without it, only Google sign-in works.
+4. **SMTP** for confirmation, reset and contact form emails (any provider; a
+   no-reply mailbox on your domain is best). Without it, only Google sign-in
+   works and the contact form says to email instead.
+   **Meta app** (developers.facebook.com): the login configuration behind
+   `META_CONFIG_ID` must list every permission the tools use:
+   `instagram_basic`, `instagram_manage_insights`, `instagram_manage_comments`,
+   `instagram_content_publish`, `instagram_manage_messages`, `pages_show_list`,
+   `pages_read_engagement`, `pages_manage_metadata`, `business_management`,
+   `ads_read` and `ads_management`. Accounts connected before a permission was
+   added press Reconnect Instagram. Direct messages also need the Instagram
+   account's Settings > Messages and story replies > Message controls >
+   Connected tools > Allow access to messages. `ig_hashtag_media` needs the
+   Instagram Public Content Access feature. In the app's Basic settings, set
+   Privacy Policy URL `<DASHBOARD_URL>/privacy`, Terms of Service URL
+   `<DASHBOARD_URL>/terms` and User data deletion > Data deletion instructions
+   URL `<DASHBOARD_URL>/data-deletion`.
 5. **Vercel**, the `mcp-shipsar` project → Settings → Environment Variables
    (Production), secrets marked Sensitive:
 
@@ -129,6 +156,9 @@ MCP.
    | `DASHBOARD_URL` | The app's address, no trailing slash, e.g. `https://mcp.shipsar.com` |
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Step 3 |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
+   | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
+   | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
+   | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
 
    Delete the old server-wide variables, which are no longer read:
    `ADMIN_URL`, `MCP_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GA4_PROPERTY_ID`,
@@ -165,12 +195,22 @@ MCP.
 | `gsc_list_sites` | The Search Console properties the connected Google account can see |
 | `gsc_list_sitemaps` | Submitted sitemaps with their last read date, errors and warnings |
 | `gsc_inspect_url` | Index status of one page: indexed or not, Google's canonical, last crawl, rich results (Google allows about 2,000 a day per property) |
+| `gsc_inspect_urls` | The same for up to 20 pages at once, one row each |
 | `ga_run_report` | Any GA4 report: dimensions, metrics, filters, ordering, and an optional comparison period |
 | `ga_key_events` | Key events (lead forms and other conversions) with counts, optionally split by source, landing page or channel |
 | `ga_realtime` | Active users in the last 30 minutes |
 | `ga_list_fields` | Every dimension and metric name the property accepts, custom ones included |
+| `ga_pivot_report` | A pivot table: rows split by some dimensions, columns by others |
+| `ga_funnel_report` | Users at each step of a funnel of events or pages, open or closed, optionally split by a dimension (GA's alpha funnel API) |
+| `ga_check_compatibility` | Whether given dimensions and metrics can be used together, and which can't |
+| `ga_list_properties` | Every GA4 account and property the connected Google account can read, with property ids (Admin API) |
+| `ga_property_details` | The property's time zone, currency, data streams, key events, custom dimensions and metrics (Admin API) |
 
-### PageSpeed, Bing, IndexNow and site audit
+Submitting or deleting sitemaps, adding sites and changing GA4 settings need
+Google's write scopes, which the app refuses on purpose, so there are no tools
+for them.
+
+### PageSpeed, Chrome UX Report, Bing, IndexNow and site audit
 
 | Tool | What it does |
 |---|---|
@@ -178,6 +218,14 @@ MCP.
 | `bing_search_stats` | Bing top queries or top pages (clicks, impressions, CTR, Bing's positions) over the last 7–180 days, or daily clicks and impressions |
 | `bing_crawl_issues` | Pages Bing had trouble crawling (redirects, 4xx, 5xx, robots.txt, DNS, timeouts) and Bing's daily crawl totals |
 | `bing_list_sites` | The sites on the Bing account, to check the set-up |
+| `bing_query_details` | The site's pages that showed for one Bing query, or the queries one page showed for |
+| `bing_keyword_research` | Free Bing keyword data: weekly impressions for a keyword and related keywords, per country and language |
+| `bing_url_info` | One page in Bing's index: discovered and last crawled dates, HTTP status, size, anchors, clicks and impressions |
+| `bing_sitemaps` | The sitemaps Bing reads, with status and URL counts |
+| `bing_site_settings` | Bing's crawl settings, blocked URLs and ignored URL parameters |
+| `bing_submit_urls` | Bing Webmaster URL submission for new or changed pages, `dry_run: true` by default (shows the daily quota) |
+| `bing_submit_sitemap` | Adds or resubmits a sitemap in Bing, `dry_run: true` by default |
+| `crux_history` | Real-user Core Web Vitals (LCP, INP, CLS, FCP, TTFB at p75) over the last 25 weekly periods from the Chrome UX Report, for a page or the whole site, phone or desktop. Needs the account's Google API key (Connections > PageSpeed) with the **Chrome UX Report API** enabled |
 | `bing_backlinks` | Free backlinks from Bing's link index. Without `url`: the site's pages that have inbound links, most first, with the linking pages, domains and anchor texts of the top few. With `url` (full URL or a path such as `/services/saas-development`): every inbound link Bing has for that page. Try it before any paid backlink tool. |
 | `indexnow_submit` | Sends new or changed pages to IndexNow (Bing, Yandex, Seznam, Naver, Yep). `dry_run: true` by default: checks the URLs and the live key file and shows what would be sent; only `dry_run: false` sends. Google doesn't use IndexNow. |
 | `site_audit` | Crawls the account's website from its sitemap (up to 200 pages, 50 by default) and lists pages with: not 200, redirects in the sitemap, noindex, missing / duplicate / too long or short titles and descriptions, missing or wrong canonicals, no JSON-LD or broken JSON-LD, missing or extra h1, images without alt, broken or redirecting internal links, missing Open Graph or Twitter card tags (and `og:image` that isn't a full https URL), thin pages (fewer than `thin_words` words of main content, default 300; header, nav, footer and scripts don't count), and hreflang mistakes (invalid codes, no entry for the page itself, alternates that don't link back or don't answer 200). When one run reads the whole sitemap (no `urls` or `path_prefix`, `max_pages` at least the sitemap's size, no time-out), it also lists orphan pages (no internal links in from the other pages) and pages linked internally but missing from the sitemap. |
@@ -192,6 +240,8 @@ enabled avoids that.
 | Tool | What it does |
 |---|---|
 | `clarity_insights` | Sessions, bot sessions, pages per session, scroll depth, engagement time, popular pages, referrers and frustration signals (rage and dead clicks, quick backs, excessive scrolling, script errors) for the last 1–3 days, split by up to three of url, source, medium, campaign, channel, device, browser, os and country. Clarity allows 10 export calls a day per project. |
+
+Clarity's Data Export API has this one endpoint, so this tool covers all of it.
 
 ### DataForSEO (paste the API login and password; paid per call)
 
@@ -213,6 +263,64 @@ account's chosen country; `serp_check` and `rank_check` take a city
 | `ai_answer_results` | Fetches queued `ai_answer_check` answers by engine and task id, with the same per-answer report and totals; pending ones say so | free |
 | `dataforseo_account` | The remaining balance and total deposited | free |
 | `dataforseo_find_location` | City, region or neighbourhood location codes (Delhi, Saket, Dallas) for `serp_check` and `rank_check` | free |
+| `keyword_difficulty` | Difficulty (0–100) for up to 1,000 keywords | about $0.01 + $0.0001 per keyword |
+| `search_intent` | Informational, navigational, commercial or transactional, with probability, for up to 1,000 keywords | under a cent |
+| `domain_overview` | A domain's keywords by position band, estimated traffic and its value, paid numbers; `history: true` adds month by month | about $0.01 per part |
+| `top_pages` | A domain's pages with the most estimated traffic | about $0.01 + $0.0001 per page |
+| `keyword_gap` | Keywords a competitor ranks for and the site doesn't (or both rank for) | about $0.01 + $0.0001 per keyword |
+| `google_trends` | Google Trends interest over time for up to 5 keywords, on web, YouTube, news, images or shopping | about $0.01 |
+| `page_audit` | DataForSEO's on-page check of any one URL: score, meta, headings, timing, size and failed checks | a fraction of a cent |
+| `backlinks_list` | Backlinks (one per linking domain), referring domains or anchor texts | needs the Backlinks API ($100 monthly minimum) |
+| `business_profile` | A Google Business Profile by name and place: category, contacts, rating, reviews, hours | about $0.005 |
+| `domain_technologies` | The technologies a site uses (CMS, analytics, ads, payments, hosting) | about $0.01 |
+| `brand_mentions` | Pages on the web that mention a brand or phrase, newest first, with sentiment | a few cents |
+
+DataForSEO also sells app store, merchant, YouTube and review-scraping data;
+they aren't tools here because they aren't about the account's website.
+
+### Instagram (connect Instagram)
+
+Reads run at once; everything that acts defaults to `dry_run: true`.
+
+| Tool | What it does |
+|---|---|
+| `ig_profile` | The account's username, bio, website, followers, following and post count |
+| `ig_media` | Posts, newest first, with likes and comments |
+| `ig_media_details` | One post in full: media URLs, shortcode, whether comments are on, carousel items |
+| `ig_stories` | Stories from the last 24 hours |
+| `ig_tagged_media` | Other accounts' posts the account is tagged in |
+| `ig_media_insights` | Reach, views, likes, saves, shares and more for one post, reel or story |
+| `ig_account_insights` | Account totals over up to 30 days, optionally split by post type, follower or not, or button |
+| `ig_audience` | Followers, engaged or reached audience by age, gender, country or city |
+| `ig_lookup` | Another Business or Creator account's public numbers and latest posts |
+| `ig_hashtag_media` | Top or recent public posts for a hashtag (needs Instagram Public Content Access) |
+| `ig_comments` | Comments and replies on a post |
+| `ig_comment_reply`, `ig_comment_post` | Reply under a comment, or comment on the account's own post |
+| `ig_comment_hide`, `ig_comment_delete` | Hide or unhide a comment, or delete it for good |
+| `ig_comments_toggle` | Turn commenting on or off for a post |
+| `ig_mention_reply` | Reply where the account was @mentioned, in a caption or a comment |
+| `ig_conversations`, `ig_messages` | Direct conversations and their messages (through the linked Facebook Page's token) |
+| `ig_send_message` | A Direct message to someone who wrote in the last 24 hours, or a private reply to a commenter |
+| `ig_publish` | A photo, reel, story (photo or video) or carousel of photos and videos, with alt text, user tags, location, collaborators, cover and audio name |
+
+### Meta Ads (the same Meta sign-in, ads_read and ads_management)
+
+Money is in the currency's smallest unit (50000 is 500.00). New campaigns, ad
+sets and ads are always created paused.
+
+| Tool | What it does |
+|---|---|
+| `ads_accounts` | Ad accounts with currency, status, spend, balance and spend cap |
+| `ads_campaigns`, `ads_adsets`, `ads_ads` | Campaigns, ad sets and ads of an account (or of a campaign or ad set), with status, budgets, targeting and creative |
+| `ads_insights` | Spend, impressions, reach, clicks, CTR, CPC, CPM and results, by level, day and age, gender, country, platform or placement |
+| `ads_audiences` | Custom and lookalike audiences with sizes |
+| `ads_targeting_search` | Interest and location ids for targeting |
+| `ads_preview` | How an ad looks in an Instagram or Facebook placement |
+| `ads_create_campaign` | A paused campaign with an objective and optional shared budget, `dry_run: true` by default |
+| `ads_create_adset` | A paused ad set with budget, goal and targeting (countries, places, ages, genders, interests, audiences, Instagram placements), `dry_run: true` by default |
+| `ads_create_ad` | A paused ad that promotes one of the account's Instagram posts, with an optional call to action, `dry_run: true` by default |
+| `ads_update` | Rename, or change a budget, end time or bid, `dry_run: true` by default |
+| `ads_set_status` | Turn on (spends money), pause, archive or delete, `dry_run: true` by default |
 
 ## Run locally
 
@@ -238,7 +346,7 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | The 27 tools |
+| `src/tools.ts` | Builds the server with all 86 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
@@ -247,5 +355,8 @@ to the OAuth client.
 | `src/dashboard/` | The web app: sign-in and Google (`auth.ts`), routes (`handler.ts`), HTML (`pages.ts`) |
 | `src/googleTools.ts`, `src/google/` | Search Console and GA4 |
 | `src/seoTools.ts`, `src/seo/` | PageSpeed, Bing, IndexNow, site audit, Clarity |
-| `src/dataforseoTools.ts`, `src/dataforseo/` | DataForSEO tools and the AI answer check |
+| `src/dataforseoTools.ts`, `src/dataforseoMoreTools.ts`, `src/dataforseo/` | DataForSEO tools and the AI answer check |
+| `src/instagramTools.ts`, `src/instagram/` | Instagram tools and Meta's sign-in |
+| `src/metaAdsTools.ts` | Meta Ads tools |
+| `src/dashboard/legal.ts` | Privacy, terms, data deletion and contact pages |
 | `src/local.ts` | Plain Node server for local runs or a VPS |

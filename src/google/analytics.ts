@@ -143,3 +143,121 @@ export async function listFields(google: GoogleClient, propertyId: string, q?: s
     ...(kind !== "dimensions" ? { metrics: (res.metrics ?? []).filter(match).map(slim) } : {}),
   };
 }
+
+// ---------- More of the Data API, and the Admin API (both read only with analytics.readonly) ----------
+
+const DATA_ALPHA = "https://analyticsdata.googleapis.com/v1alpha/properties";
+const ADMIN_API = "https://analyticsadmin.googleapis.com/v1beta";
+
+/** One pivot report: rows split by some dimensions, columns by others. */
+export async function runPivot(
+  google: GoogleClient,
+  propertyId: string,
+  r: { dateRanges: { startDate: string; endDate: string }[]; rows: string[]; columns: string[]; metrics: string[]; filters: GaFilter[]; rowLimit: number; columnLimit: number },
+) {
+  const filter = dimensionFilter(r.filters);
+  const res = await google.post<GaResponse & { pivotHeaders?: unknown[] }>(`${DATA_API}/${propertyId}:runPivotReport`, {
+    dateRanges: r.dateRanges,
+    dimensions: [...r.rows, ...r.columns].map((name) => ({ name })),
+    metrics: r.metrics.map((name) => ({ name })),
+    pivots: [
+      { fieldNames: r.rows, limit: r.rowLimit, orderBys: [{ metric: { metricName: r.metrics[0] }, desc: true }] },
+      { fieldNames: r.columns, limit: r.columnLimit },
+    ],
+    ...(filter ? { dimensionFilter: filter } : {}),
+  });
+  const { rows } = flatten(res);
+  return { property: propertyId, date_ranges: r.dateRanges, row_dimensions: r.rows, column_dimensions: r.columns, rows, ...notes(res) };
+}
+
+/** Which of the given dimensions and metrics can't be used together. */
+export async function checkCompatibility(google: GoogleClient, propertyId: string, dimensions: string[], metrics: string[]) {
+  const res = await google.post<{
+    dimensionCompatibilities?: { dimensionMetadata?: { apiName?: string }; compatibility?: string }[];
+    metricCompatibilities?: { metricMetadata?: { apiName?: string }; compatibility?: string }[];
+  }>(`${DATA_API}/${propertyId}:checkCompatibility`, { dimensions: dimensions.map((name) => ({ name })), metrics: metrics.map((name) => ({ name })) });
+  const bad = (list: { compatibility?: string }[] | undefined, name: (x: never) => string | undefined) =>
+    (list ?? []).filter((x) => x.compatibility === "INCOMPATIBLE").map((x) => name(x as never));
+  const incompatibleDimensions = bad(res.dimensionCompatibilities, (x: { dimensionMetadata?: { apiName?: string } }) => x.dimensionMetadata?.apiName);
+  const incompatibleMetrics = bad(res.metricCompatibilities, (x: { metricMetadata?: { apiName?: string } }) => x.metricMetadata?.apiName);
+  return {
+    property: propertyId,
+    compatible: !incompatibleDimensions.length && !incompatibleMetrics.length,
+    incompatible_dimensions: incompatibleDimensions,
+    incompatible_metrics: incompatibleMetrics,
+  };
+}
+
+export interface FunnelStep {
+  name: string;
+  event_name?: string;
+  page_path?: string;
+  match?: (typeof GA_MATCH_TYPES)[number];
+}
+
+/** The request body for runFunnelReport (Data API v1alpha). */
+export function funnelBody(r: { dateRanges: { startDate: string; endDate: string }[]; steps: FunnelStep[]; open: boolean; breakdown?: string }) {
+  return {
+    dateRanges: r.dateRanges,
+    funnel: {
+      isOpenFunnel: r.open,
+      steps: r.steps.map((s) => ({
+        name: s.name,
+        filterExpression: s.event_name
+          ? { funnelEventFilter: { eventName: s.event_name } }
+          : { funnelFieldFilter: { fieldName: "pagePath", stringFilter: { matchType: s.match ?? "BEGINS_WITH", value: s.page_path } } },
+      })),
+    },
+    ...(r.breakdown ? { funnelBreakdown: { breakdownDimension: { name: r.breakdown } } } : {}),
+  };
+}
+
+export async function runFunnel(google: GoogleClient, propertyId: string, r: Parameters<typeof funnelBody>[0]) {
+  const res = await google.post<{ funnelTable?: GaResponse; metadata?: Record<string, unknown> }>(`${DATA_ALPHA}/${propertyId}:runFunnelReport`, funnelBody(r));
+  const { rows } = flatten(res.funnelTable ?? {});
+  return { property: propertyId, date_ranges: r.dateRanges, open_funnel: r.open, steps: r.steps.map((s) => s.name), rows, ...notes({ metadata: res.metadata } as GaResponse) };
+}
+
+/** Every GA4 account and property the signed-in Google account can read (Admin API). */
+export async function listProperties(google: GoogleClient) {
+  const out: { account: string; account_name?: string; properties: { property_id: string; name?: string; type?: string }[] }[] = [];
+  let pageToken: string | undefined;
+  for (let i = 0; i < 10; i++) {
+    const res = await google.get<{
+      accountSummaries?: { account?: string; displayName?: string; propertySummaries?: { property?: string; displayName?: string; propertyType?: string }[] }[];
+      nextPageToken?: string;
+    }>(`${ADMIN_API}/accountSummaries?pageSize=200${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`);
+    for (const a of res.accountSummaries ?? []) {
+      out.push({
+        account: String(a.account ?? "").replace(/^accounts\//, ""),
+        account_name: a.displayName,
+        properties: (a.propertySummaries ?? []).map((p) => ({ property_id: String(p.property ?? "").replace(/^properties\//, ""), name: p.displayName, type: p.propertyType })),
+      });
+    }
+    pageToken = res.nextPageToken;
+    if (!pageToken) break;
+  }
+  return { signed_in_as: google.identity, accounts: out };
+}
+
+/** The property's settings: time zone, currency, data streams, key events, custom dimensions and metrics (Admin API). */
+export async function propertyDetails(google: GoogleClient, propertyId: string) {
+  const base = `${ADMIN_API}/properties/${propertyId}`;
+  const safe = <T>(p: Promise<T>) => p.catch((e: unknown) => ({ error: e instanceof Error ? e.message : String(e) }));
+  const [property, streams, keyEvents, dims, metrics] = await Promise.all([
+    safe(google.get<Record<string, unknown>>(base)),
+    safe(google.get<{ dataStreams?: unknown[] }>(`${base}/dataStreams?pageSize=200`)),
+    safe(google.get<{ keyEvents?: unknown[] }>(`${base}/keyEvents?pageSize=200`)),
+    safe(google.get<{ customDimensions?: unknown[] }>(`${base}/customDimensions?pageSize=200`)),
+    safe(google.get<{ customMetrics?: unknown[] }>(`${base}/customMetrics?pageSize=200`)),
+  ]);
+  const list = (v: unknown, key: string) => ((v as Record<string, unknown>)?.error ? v : ((v as Record<string, unknown[]>)[key] ?? []));
+  return {
+    property: propertyId,
+    settings: property,
+    data_streams: list(streams, "dataStreams"),
+    key_events: list(keyEvents, "keyEvents"),
+    custom_dimensions: list(dims, "customDimensions"),
+    custom_metrics: list(metrics, "customMetrics"),
+  };
+}

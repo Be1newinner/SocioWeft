@@ -117,3 +117,49 @@ export async function runPageSpeed(http: SeoHttp, url: string, strategy: Strateg
   }
   return summarizePageSpeed(strategy, url, json as Json);
 }
+
+// ---------- Chrome UX Report (real-user Core Web Vitals, with history) ----------
+
+export const CRUX_ENDPOINT = "https://chromeuxreport.googleapis.com/v1/records";
+const CRUX_METRICS = ["largest_contentful_paint", "interaction_to_next_paint", "cumulative_layout_shift", "first_contentful_paint", "experimental_time_to_first_byte"];
+const CRUX_NAMES: Record<string, string> = {
+  largest_contentful_paint: "lcp_ms",
+  interaction_to_next_paint: "inp_ms",
+  cumulative_layout_shift: "cls",
+  first_contentful_paint: "fcp_ms",
+  experimental_time_to_first_byte: "ttfb_ms",
+};
+
+const cruxDate = (d: Json | undefined) => (d ? `${d.year}-${String(d.month).padStart(2, "0")}-${String(d.day).padStart(2, "0")}` : null);
+
+/** The p75 of each Core Web Vital, latest or as weekly history, from the CrUX API. */
+export async function queryCrux(http: SeoHttp, key: string, q: { url?: string; origin?: string; formFactor: "PHONE" | "DESKTOP" | "ALL"; history: boolean }) {
+  const res = await http.fetch(`${CRUX_ENDPOINT}:${q.history ? "queryHistoryRecord" : "queryRecord"}?key=${encodeURIComponent(key)}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ ...(q.url ? { url: q.url } : { origin: q.origin }), ...(q.formFactor === "ALL" ? {} : { formFactor: q.formFactor }), metrics: CRUX_METRICS }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const { json, text } = await readJson(res);
+  if (res.status === 404) return { target: q.url ?? q.origin, form_factor: q.formFactor, data: null, note: "Chrome has too few visitors of this page or site to report real-user data." };
+  if (!res.ok) throw new Error(redact(`Chrome UX Report answered ${res.status}: ${String((json as Json | undefined)?.error?.message ?? text)}`, key));
+  const record = ((json as Json).record ?? {}) as Json;
+  const metrics = (record.metrics ?? {}) as Json;
+  const out: Record<string, unknown> = {};
+  for (const [api, name] of Object.entries(CRUX_NAMES)) {
+    const m = metrics[api];
+    if (!m) continue;
+    const p75 = m.percentiles?.p75;
+    const fix = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    out[name] = q.history ? (p75s(m) ?? []).map(fix) : fix(p75);
+  }
+  const periods = q.history ? ((record.collectionPeriods ?? []) as Json[]).map((p) => ({ from: cruxDate(p.firstDate), to: cruxDate(p.lastDate) })) : undefined;
+  return {
+    target: q.url ?? q.origin,
+    form_factor: q.formFactor,
+    ...(q.history ? { periods, p75_by_period: out } : { period: { from: cruxDate(record.collectionPeriod?.firstDate), to: cruxDate(record.collectionPeriod?.lastDate) }, p75: out }),
+    thresholds: { lcp_ms: 2500, inp_ms: 200, cls: 0.1 },
+  };
+}
+
+const p75s = (m: Json) => m.percentilesTimeseries?.p75s as unknown[] | undefined;

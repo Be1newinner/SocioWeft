@@ -18,6 +18,19 @@ export interface MetaApp {
   configId: string;
 }
 
+/** The Facebook Page an Instagram account is linked to, with the Page's own token (Instagram messaging runs on it). */
+export async function pageForIg(client: GraphClient, igUserId: string): Promise<{ pageId: string; pageToken: string; pageName: string }> {
+  const res = await client.get<{ data?: { id: string; name?: string; access_token?: string; instagram_business_account?: { id: string } }[] }>("/me/accounts", {
+    fields: "id,name,access_token,instagram_business_account{id}",
+    limit: "100",
+  });
+  const page = (res.data ?? []).find((p) => p.instagram_business_account?.id === igUserId);
+  if (!page?.access_token) {
+    throw new Error("Couldn't find the Facebook Page linked to this Instagram account, or Meta gave no Page token. Reconnect Instagram and tick the Page when Meta asks.");
+  }
+  return { pageId: page.id, pageToken: page.access_token, pageName: page.name ?? "" };
+}
+
 /** One Instagram professional account the signed-in person can use, through the Facebook Page it is linked to. */
 export interface IgAccount {
   id: string;
@@ -125,6 +138,16 @@ export class GraphClient {
 
   async get<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T> {
     const res = await this.fetchImpl(this.url(path, params), { headers: { authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(20_000) });
+    return answer<T>(res);
+  }
+
+  /** The same client signed in with another token (a Page's own token, for Instagram messaging). */
+  withToken(token: string): GraphClient {
+    return new GraphClient(token, this.appSecret, this.fetchImpl);
+  }
+
+  async delete<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T> {
+    const res = await this.fetchImpl(this.url(path, params), { method: "DELETE", headers: { authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(20_000) });
     return answer<T>(res);
   }
 
