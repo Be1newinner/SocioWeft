@@ -25,6 +25,8 @@ export interface LegalOpts {
   /** Where contact messages go (CONTACT_EMAIL). */
   contactEmail: string;
   signedIn?: boolean;
+  /** Renders the page in another frame (the public site's layout, src/site/layout.ts) instead of this file's own. */
+  wrap?: (path: string, title: string, description: string, body: string) => string;
 }
 
 const DOC_STYLE = `
@@ -61,6 +63,7 @@ export const LEGAL_LINKS = [
 ];
 
 function shell(o: LegalOpts, path: string, title: string, description: string, body: string): string {
+  if (o.wrap) return o.wrap(path, title, description, body);
   const nav = LEGAL_LINKS.map((l) => `<a${l.href === "/contact" ? "" : ' class="opt"'} href="${l.href}"${l.href === path ? ' aria-current="page"' : ""}>${l.label}</a>`).join("");
   const foot = `<footer class="doc-foot"><div class="wrap"><nav aria-label="Footer"><a href="/about">About</a>${LEGAL_LINKS.map((l) => `<a href="${l.href}">${l.label}</a>`).join("")}<a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a></nav><span>© ${new Date().getFullYear()} ${esc(o.legalName)}</span></div></footer>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -107,7 +110,7 @@ export function privacyPage(o: LegalOpts): string {
 </ul>
 
 <h2>Contact form</h2>
-<p>When you send the <a href="/contact">contact form</a>, your message, email address and (if you give it) phone number are emailed to us so we can reply. We don't store them in the app.</p>
+<p>When you send the <a href="/contact">contact form</a>, your message, email address and (if you give it) phone number are emailed to us and kept in the app's admin inbox so we can reply. Messages are deleted after 12 months, or sooner if you ask.</p>
 
 <h2>How long we keep it, and deleting it</h2>
 <p>We keep your account until you delete it. Removing a connection deletes its stored key or token at once. <b>Deleting your account</b> (settings page, Your account) removes your account, tokens, connections and activity log at once. See <a href="/data-deletion">how to delete your data</a>, including how to remove the app from Facebook and Google.</p>

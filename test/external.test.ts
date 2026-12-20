@@ -523,15 +523,15 @@ describe("web app", () => {
     expect(await store.account(a.id)).toBeNull();
   });
 
-  it("shows the public landing page to visitors, with every service and the skills repo", async () => {
+  it("shows the public home page to visitors, and the dashboard to signed-in accounts", async () => {
     const res = await get("/");
     expect(res.status).toBe(200);
     const page = await res.text();
-    for (const s of ["ig_publish", "gsc_search_analytics", "keyword_volume", "github.com/shipsar/claude_skills", "/signup"]) expect(page).toContain(s);
+    for (const s of ["Post scheduler", "Comment-to-DM automation", "/features", "/docs", "/signup"]) expect(page).toContain(s);
     expect(page).not.toContain("noindex");
-    expect(await (await get("/about")).text()).toContain("Claude skills");
+    expect(await (await get("/about")).text()).toContain("Why we built it");
     const { cookie } = await signedIn();
-    expect(await (await get("/about", cookie)).text()).toContain("Open your dashboard");
+    expect(await (await get("/about", cookie)).text()).toContain(">Dashboard</a>");
     expect(await (await get("/", cookie)).text()).toContain("Connections");
   });
 
@@ -556,7 +556,7 @@ describe("web app", () => {
     expect(await (await get("/contact")).text()).toContain('name="message"');
     const sent = await post("/contact", { message: "Can you add YouTube analytics?", email: "Visitor@Example.com", phone: "+91 98765 43210" });
     expect(sent.headers.get("location")).toBe("/contact?n=sent");
-    expect(mail).toEqual([{ to: "info@shipsar.com", subject: "Shipsar MCP contact: visitor@example.com", text: expect.stringContaining("Can you add YouTube analytics?"), replyTo: "visitor@example.com" }]);
+    expect(mail).toEqual([{ to: "info@shipsar.com", subject: "Contact form: visitor@example.com", text: expect.stringContaining("Can you add YouTube analytics?"), replyTo: "visitor@example.com" }]);
     expect(mail[0].text).toContain("+91 98765 43210");
 
     const bad = await post("/contact", { message: "short", email: "nope" });
