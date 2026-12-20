@@ -27,9 +27,10 @@ import {
   STATE_COOKIE,
   type GoogleFlow,
 } from "./auth.js";
+import { handleAutomation, trackedLink } from "./automation.js";
 import { landingPage } from "./landing.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
-import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
+import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
 
 /**
  * The external MCP's web app: anyone can sign up (Google, or email and
@@ -70,6 +71,29 @@ const NOTICES: Record<string, string> = {
   reset: "Password changed. Sign in with it.",
   deleted: "Your account was deleted.",
 };
+
+/** The sidebar page each notice belongs to, so a saved form returns to its own page. */
+const NOTICE_PAGE: Record<string, string> = {
+  revoked: "/mcp-access",
+  appgone: "/mcp-access",
+  password: "/settings",
+  site: "/settings",
+  saved: "/settings",
+  removed: "/settings",
+  google: "/settings",
+  googlesaved: "/settings",
+  instagram: "/settings",
+  igsaved: "/settings",
+  refreshed: "/settings",
+};
+const done = (n: string) => `${NOTICE_PAGE[n] ?? "/"}?n=${n}`;
+
+/** The sidebar page a route's form lives on, for showing its errors there. */
+export function tabOf(route: string): HomeTab {
+  if (/^(tokens|apps|mcp-access)(\/|$)/.test(route)) return "mcp";
+  if (/^(settings|site|connections|connect|password|account)(\/|$)/.test(route)) return "settings";
+  return "dashboard";
+}
 
 const ERRORS: Record<string, string> = {
   wrong: "Wrong email or password.",
@@ -350,6 +374,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
   if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
 
+  // Link buttons in automation DMs: count the click, then go to the rule's link.
+  if (route.startsWith("r/") && method === "GET") {
+    const to = await trackedLink(store, route).catch(() => null);
+    return to ? redirect(res, to, { "referrer-policy": "no-referrer" }) : html(res, 404, messagePage("Link not found", "This link doesn't exist or was removed.", { href: "/about", label: "About Shipsar MCP" }));
+  }
+
   // ---------- Signed in ----------
   const session = readSession(config.sessionSecret, cookies[SESSION_COOKIE]);
   const account = session ? await store.account(session.accountId) : null;
@@ -369,16 +399,16 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return html(
       res,
       status,
-      homePage({ account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
     await store.setConnection(account.id, service, value);
     await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${service}`, outcome: "applied" });
-    return redirect(res, `/?n=${n}`);
+    return redirect(res, done(n));
   };
 
-  if (route === "" && method === "GET") return home();
+  if ((route === "" || route === "settings" || route === "mcp-access") && method === "GET") return home();
 
   // OAuth approval: an app (e.g. Claude) asks to use this account's tools.
   if (route === "authorize") {
@@ -412,7 +442,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "apps/revoke" && method === "POST") {
     if (!(await store.revokeGrant(account.id, (f.id ?? "").slice(0, 40), who))) return home({ error: "No such app." }, 404);
-    return redirect(res, "/?n=appgone");
+    return redirect(res, done("appgone"));
   }
 
   if (route === "site" && method === "POST") {
@@ -424,7 +454,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (route === "switch" && method === "POST") {
     const on = f.enabled === "1";
     await store.setEnabled(account.id, on, who);
-    return redirect(res, `/?n=${on ? "on" : "off"}`);
+    return redirect(res, `${f.back === "mcp" ? "/mcp-access" : "/"}?n=${on ? "on" : "off"}`);
   }
 
   if (route === "tokens" && method === "POST") {
@@ -440,7 +470,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "tokens/revoke" && method === "POST") {
     if (!(await store.revokeToken(account.id, (f.id ?? "").slice(0, 32), who))) return home({ error: "No such token." }, 404);
-    return redirect(res, "/?n=revoked");
+    return redirect(res, done("revoked"));
   }
 
   // Key-based connections.
@@ -468,7 +498,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (removeMatch && method === "POST") {
     await store.removeConnection(account.id, removeMatch[1] as keyof Connections);
     await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${removeMatch[1]}`, outcome: "applied", params: { removed: true } });
-    return redirect(res, "/?n=removed");
+    return redirect(res, done("removed"));
   }
 
   // Google connection.
@@ -483,7 +513,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const guess = site ? available.filter((s) => s.includes(new URL(site.url).hostname.replace(/^www\./, ""))) : [];
       await store.setConnection(account.id, "google", { refreshToken, gscSites: guess.slice(0, 1), available, connectedAt: new Date().toISOString() });
       await store.log(account.id, { who, tool: null, resource: "settings", target: "connection google", outcome: "applied" });
-      return redirect(res, "/?n=google", { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+      return redirect(res, done("google"), { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
     } catch (e) {
       console.error("Google connect failed:", e);
       return home({ error: `Google wasn't connected: ${(e as Error).message}` }, 400);
@@ -525,7 +555,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const pick = got.accounts.find((x) => x.id === before?.igUserId) ?? got.accounts[0];
       await store.setConnection(account.id, "instagram", { token: got.token, expiresAt: got.expiresAt, igUserId: pick.id, username: pick.username, accounts: got.accounts, connectedAt: new Date().toISOString() });
       await store.log(account.id, { who, tool: null, resource: "settings", target: "connection instagram", outcome: "applied", params: { username: pick.username } });
-      return redirect(res, "/?n=instagram", { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+      return redirect(res, done("instagram"), { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
     } catch (e) {
       console.error("Instagram connect failed:", e);
       return home({ error: `Instagram wasn't connected: ${(e as Error).message}` }, 400);
@@ -545,13 +575,19 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (password !== (f.confirm ?? "")) return home({ error: "The two passwords don't match." }, 400);
     await store.setPassword(account.id, await hashPassword(password));
     const fresh = (await store.account(account.id))!;
-    return redirect(res, "/?n=password", { "set-cookie": cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, fresh.id, fresh.sessionVersion), SESSION_HOURS * 3600) });
+    return redirect(res, done("password"), { "set-cookie": cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, fresh.id, fresh.sessionVersion), SESSION_HOURS * 3600) });
   }
 
   if (route === "account/delete" && method === "POST") {
     if (normalEmail(f.confirm ?? "") !== account.email) return home({ error: "Type your email exactly to delete the account." }, 400);
     await store.deleteAccount(account.id);
     return endSession("/login?n=deleted");
+  }
+
+  // Automation > Instagram (src/dashboard/automation.ts).
+  if (route === "automation" || route.startsWith("automation/")) {
+    const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
+    if (await handleAutomation({ res, route, method, query, f, all, account, store, config, fetch: deps.fetch, html, redirect, cspWithInstagramImages })) return;
   }
 
   return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));

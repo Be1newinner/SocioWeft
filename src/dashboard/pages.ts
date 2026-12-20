@@ -16,7 +16,7 @@ import { LOGO_MARK } from "./brand.js";
 export const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-const when = (iso: string | null | undefined) =>
+export const when = (iso: string | null | undefined) =>
   iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "never";
 
 export const STYLE = `
@@ -195,18 +195,45 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .diagram svg{width:100%;height:auto;display:block}
 .diagram text{font:600 12px var(--font);fill:#f6f3ee}
 .diagram .s{fill:#b4bdd0;font-weight:500;font-size:11px}
+
+/* App shell: top bar, sidebar, page (signed in) */
+.topbar .mast-top{max-width:none;padding-left:20px;padding-right:20px}
+.shell{display:grid;grid-template-columns:minmax(0,1fr);min-height:calc(100vh - 71px)}
+.sidenav{background:var(--surface);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;gap:4px;overflow-x:auto;align-items:center}
+.sidenav a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap;min-height:40px}
+.sidenav a:hover{background:var(--sand)}
+.sidenav a[aria-current=page]{background:color-mix(in srgb,var(--coral) 14%,var(--surface));color:var(--ink);box-shadow:inset 3px 0 0 var(--coral)}
+.sidenav svg{flex:none;color:var(--ink-soft)}
+.sidenav .group{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);padding:0 12px;white-space:nowrap}
+.sidenav .sub{padding-left:12px}
+.main{min-width:0;padding:24px 20px 80px}
+.main .wrap{max-width:1080px;padding:0}
+.main .work{padding-top:8px}
+.heroband{border-radius:var(--r-lg);border:1px solid var(--mast-line);margin-bottom:28px}
+.heroband .hero{padding:24px}
+.pagehead{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:8px}
+.pagehead h1{font-size:clamp(26px,3.6vw,34px)}
+.pagehead p{color:var(--ink-soft);margin-top:6px;max-width:62ch}
+@media (min-width:880px){
+  .shell{grid-template-columns:232px minmax(0,1fr)}
+  .sidenav{flex-direction:column;align-items:stretch;gap:2px;border-bottom:0;border-right:1px solid var(--line);padding:20px 12px;overflow:visible}
+  .sidenav .group{padding:18px 12px 6px}
+  .sidenav .sub{padding-left:24px}
+  .main{padding:32px 40px 80px}
+  .heroband .hero{padding:32px 36px}
+}
 `;
 
-function page(title: string, body: string): string {
+export function page(title: string, body: string): string {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#14213d"><link rel="icon" href="${LOGO_MARK}"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
 }
 
 const ICON_OK = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 const ICON_ERR = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5v4.2M8 11.2v.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`;
 
-const alert = (kind: "error" | "ok", text: string | null | undefined) =>
+export const alert = (kind: "error" | "ok", text: string | null | undefined) =>
   text ? `<div class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${kind === "error" ? ICON_ERR : ICON_OK}<span>${esc(text)}</span></div>` : "";
-const APP = "Shipsar external MCP";
+export const APP = "Shipsar external MCP";
 
 export const brand = (href = "/") =>
   `<a class="brand" href="${href}"><img src="${LOGO_MARK}" alt="" width="37" height="26"><b>Shipsar MCP</b><span>for Claude</span></a>`;
@@ -238,7 +265,7 @@ function authShell(title: string, inner: string): string {
 }
 
 /** A visible label over its input. `hint` is trusted HTML. */
-const field = (label: string, input: string, hint = "") =>
+export const field = (label: string, input: string, hint = "") =>
   `<label class="field"><span>${esc(label)}${hint ? ` <span class="hint">${hint}</span>` : ""}</span>${input}</label>`;
 
 export interface AuthPageOpts {
@@ -361,6 +388,8 @@ export interface HomeView {
   newToken?: { name: string; token: string } | null;
   notice?: string | null;
   error?: string | null;
+  /** Which page of the signed-in app (sidebar): dashboard (default), mcp or settings. */
+  view?: HomeTab;
 }
 
 const OUTCOME_TAG: Record<string, string> = {
@@ -371,9 +400,9 @@ const OUTCOME_TAG: Record<string, string> = {
   blocked: `<span class="tag off">Blocked</span>`,
 };
 
-type Lamp = "on" | "off" | "warn";
-const lamp = (l: Lamp) => `<span class="lamp${l === "off" ? "" : ` ${l}`}" aria-hidden="true"></span>`;
-const tag = (l: Lamp, label: string) => `<span class="tag${l === "off" ? "" : ` ${l}`}">${esc(label)}</span>`;
+export type Lamp = "on" | "off" | "warn";
+export const lamp = (l: Lamp) => `<span class="lamp${l === "off" ? "" : ` ${l}`}" aria-hidden="true"></span>`;
+export const tag = (l: Lamp, label: string) => `<span class="tag${l === "off" ? "" : ` ${l}`}">${esc(label)}</span>`;
 const removeButton = (service: string) =>
   `<form method="post" action="/connections/${service}/remove"><button class="btn danger" type="submit">Remove</button></form>`;
 
@@ -512,6 +541,7 @@ function connectionsSection(list: ServiceView[]): string {
 
 export function homePage(v: HomeView): string {
   const a = v.account;
+  const view: HomeTab = v.view ?? "dashboard";
   const site = v.connections.site;
   const list = services(v);
   const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram"].includes(s.id));
@@ -519,27 +549,25 @@ export function homePage(v: HomeView): string {
   const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
 
   const board = `<nav class="board" aria-labelledby="board-title"><h2 id="board-title">Your setup</h2><ul>
-      <li><a href="#site">${lamp(site ? "on" : "off")}<span>Website<small>${site ? esc(site.url.replace(/^https?:\/\//, "")) : "Not set"}</small></span></a></li>
+      <li><a href="/settings#site">${lamp(site ? "on" : "off")}<span>Website<small>${site ? esc(site.url.replace(/^https?:\/\//, "")) : "Not set"}</small></span></a></li>
       ${list
-        .map((s) => `<li><a href="#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
+        .map((s) => `<li><a href="/settings#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
         .join("")}
     </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${(v.apps ?? []).length + activeTokens}</b> connected ${(v.apps ?? []).length + activeTokens === 1 ? "app" : "apps"}</span></p></nav>`;
 
-  const hero = `<div class="wrap hero" id="access"><div>
+  const hero = `<div class="hero" id="access"><div>
       <p class="state">${lamp(a.enabled ? "on" : "off")}MCP access is ${a.enabled ? "on" : "off"}</p>
       <h1>${a.enabled ? "Claude can use your tools." : "Your tools are switched off."}</h1>
       <p>${a.enabled ? "Your connectors can use the tools." : "Every tool call is refused and logged as blocked."} Last changed ${esc(when(a.enabledAt))}.</p>
-      <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form>
+      <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><input type="hidden" name="back" value="${view}"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form>
     </div>${board}</div>`;
 
-  const mast = `<header class="mast"><div class="wrap mast-top">${brand()}
-      <form method="post" action="/logout" class="who"><span class="email">${esc(a.email)}</span><button class="btn" type="submit">Sign out</button></form></div>${hero}</header>`;
 
   const steps: [string, string, boolean][] = [
-    ["#site", "Set your website", Boolean(site)],
-    ["#connections", "Connect a service", live > 0],
-    ["#tokens", "Connect Claude", activeTokens > 0 || (v.apps ?? []).length > 0],
-    ["#access", "Turn access on", a.enabled],
+    ["/settings#site", "Set your website", Boolean(site)],
+    ["/settings#connections", "Connect a service", live > 0],
+    ["/mcp-access#tokens", "Connect Claude", activeTokens > 0 || (v.apps ?? []).length > 0],
+    ["/#access", "Turn access on", a.enabled],
   ];
   const stepsBox = steps.every(([, , done]) => done)
     ? ""
@@ -602,9 +630,51 @@ export function homePage(v: HomeView): string {
       <div class="danger-zone"><h3>Delete this account</h3><p class="small soft">Deletes the account, its tokens, connections and log for good. Connectors stop working at once.</p>
       <form method="post" action="/account/delete"><div class="fields">${field("Type your email to confirm", `<input name="confirm" required autocomplete="off">`)}<button class="btn danger" type="submit">Delete account</button></div></form></div></div></section>`;
 
+  const accessPanel = `<section class="panel" id="access"><header><h2>Access</h2><p>One switch for every tool. While it's off, each call is refused and logged as blocked.</p></header>
+      <div class="body"><div class="keyline">${lamp(a.enabled ? "on" : "off")}<strong>MCP access is ${a.enabled ? "on" : "off"}</strong><span class="soft small">Last changed ${esc(when(a.enabledAt))}</span></div>
+      <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><input type="hidden" name="back" value="mcp"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form></div></section>`;
+
+  const heads: Record<HomeTab, [string, string]> = {
+    dashboard: ["Dashboard", "Your setup at a glance, and what your connectors did lately."],
+    mcp: ["MCP", "Connect Claude and other apps to your tools, and switch access on or off."],
+    settings: ["Settings", "Your website, the services the tools use, and your account."],
+  };
+  const head = view === "dashboard" ? "" : `<div class="pagehead"><div><h1>${heads[view][0]}</h1><p>${heads[view][1]}</p></div></div>`;
+  const content =
+    view === "mcp"
+      ? `${accessPanel}${tokensSection}`
+      : view === "settings"
+        ? `${websiteSection}${connectionsSection(list)}${accountSection}`
+        : `<div class="mast heroband">${hero}</div>${stepsBox}${logSection}`;
+  return appShell({
+    account: a,
+    active: view,
+    title: view === "dashboard" ? APP : `${heads[view][0]} · ${APP}`,
+    main: `${head}${alert("ok", v.notice)}${alert("error", v.error)}<div class="work">${content}</div>`,
+  });
+}
+
+export type HomeTab = "dashboard" | "mcp" | "settings";
+export type NavItem = HomeTab | "automation-instagram";
+
+const NAV_ICON: Record<NavItem, string> = {
+  dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
+  mcp: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2v4M12 2v4M4 6h10v3a5 5 0 0 1-10 0zM9 14v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  settings: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  "automation-instagram": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="5" r="1" fill="currentColor"/></svg>`,
+};
+
+/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram) and the page. */
+export function appShell(o: { account: Account; active: NavItem; title: string; main: string }): string {
+  const item = (id: NavItem, href: string, label: string, cls = "") =>
+    `<a href="${href}"${cls ? ` class="${cls}"` : ""}${o.active === id ? ` aria-current="page"` : ""}>${NAV_ICON[id]}<span>${label}</span></a>`;
   return page(
-    APP,
-    `${mast}<main class="wrap work">${alert("ok", v.notice)}${alert("error", v.error)}${stepsBox}${websiteSection}${tokensSection}${connectionsSection(list)}${logSection}${accountSection}
-      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></main>`,
+    o.title,
+    `<header class="mast topbar"><div class="mast-top">${brand()}
+      <form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
+    <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}
+      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}</nav>
+    <main class="main"><div class="wrap">${o.main}
+      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
   );
 }

@@ -346,7 +346,7 @@ describe("web app", () => {
     const { a, cookie } = await signedIn();
     const other = await signedIn("bob@other.io");
     expect((await post("/site", { url: "http://localhost:3000" }, cookie)).status).toBe(400);
-    expect((await post("/site", { url: "https://www.acme.io/home" }, cookie)).headers.get("location")).toBe("/?n=site");
+    expect((await post("/site", { url: "https://www.acme.io/home" }, cookie)).headers.get("location")).toBe("/settings?n=site");
     expect((await store.connections(a.id)).site).toEqual({ url: "https://www.acme.io" });
     await post("/switch", { enabled: "1" }, cookie);
     expect((await store.account(a.id))?.enabled).toBe(true);
@@ -354,10 +354,10 @@ describe("web app", () => {
     const made = await (await post("/tokens", { name: "Laptop" }, cookie)).text();
     const token = made.match(/value="(shp_mcpx_[^"]+)"/)![1];
     expect(await store.checkToken(token)).toEqual({ accountId: a.id, name: "Laptop" });
-    expect(await (await get("/", cookie)).text()).not.toContain(token);
+    expect(await (await get("/mcp-access", cookie)).text()).not.toContain(token);
     const [row] = await store.listTokens(a.id);
     expect((await post("/tokens/revoke", { id: row.id }, other.cookie)).status).toBe(404);
-    expect((await post("/tokens/revoke", { id: row.id }, cookie)).headers.get("location")).toBe("/?n=revoked");
+    expect((await post("/tokens/revoke", { id: row.id }, cookie)).headers.get("location")).toBe("/mcp-access?n=revoked");
   });
 
   it("saves key connections encrypted and never shows them back", async () => {
@@ -366,7 +366,7 @@ describe("web app", () => {
     await post("/connections/bing", { apiKey: "bing-secret-2" }, cookie);
     const c = await store.connections(a.id);
     expect(c.dataforseo).toEqual({ login: "me@acme.io", password: "dfs-secret-1", market: "united_states" });
-    const page = await (await get("/", cookie)).text();
+    const page = await (await get("/settings", cookie)).text();
     expect(page).not.toContain("dfs-secret-1");
     expect(page).not.toContain("bing-secret-2");
     await post("/connections/bing/remove", {}, cookie);
@@ -381,7 +381,7 @@ describe("web app", () => {
     expect(auth.searchParams.get("scope")).toBe(GOOGLE_SCOPES.join(" "));
     expect(auth.searchParams.get("access_type")).toBe("offline");
     const both = `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`;
-    expect((await get(`/connect/google/callback?code=x&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/?n=google");
+    expect((await get(`/connect/google/callback?code=x&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/settings?n=google");
     expect((await store.connections(a.id)).google).toMatchObject({ refreshToken: "rt-1", gscSites: ["sc-domain:acme.io"], available: ["sc-domain:acme.io", "https://blog.acme.io/"] });
     await post("/connections/google/settings", { gsc: ["https://blog.acme.io/", "sc-domain:acme.io", "sc-domain:not-mine.com"], ga4: "4123" }, cookie);
     expect((await store.connections(a.id)).google).toMatchObject({ gscSites: ["https://blog.acme.io/", "sc-domain:acme.io"], ga4PropertyId: "4123" });
@@ -390,7 +390,7 @@ describe("web app", () => {
 
   it("connects Instagram through Meta's business login, stores the token encrypted, and switches accounts", async () => {
     const { a, cookie } = await signedIn();
-    expect(await (await get("/", cookie)).text()).toContain("Connect Instagram");
+    expect(await (await get("/settings", cookie)).text()).toContain("Connect Instagram");
     const start = await get("/connect/instagram", cookie);
     const auth = new URL(start.headers.get("location")!);
     expect(auth.origin).toBe("https://www.facebook.com");
@@ -398,11 +398,11 @@ describe("web app", () => {
     expect(auth.searchParams.get("redirect_uri")).toBe(`${origin}/connect/instagram/callback`);
     const both = `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`;
     expect((await get(`/connect/instagram/callback?code=c&state=wrong`, both)).status).toBe(400);
-    expect((await get(`/connect/instagram/callback?code=c&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/?n=instagram");
+    expect((await get(`/connect/instagram/callback?code=c&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/settings?n=instagram");
     const ig = (await store.connections(a.id)).instagram!;
     expect(ig).toMatchObject({ token: "long-tok", igUserId: "1784", username: "acme", accounts: [{ id: "1784" }, { id: "1785" }] });
     expect(Date.parse(ig.expiresAt!) - Date.now()).toBeGreaterThan(59 * 86_400_000);
-    const page = await (await get("/", cookie)).text();
+    const page = await (await get("/settings", cookie)).text();
     expect(page).toContain("@acme");
     expect(page).not.toContain("long-tok");
     await post("/connections/instagram/settings", { ig: "1785" }, cookie);
@@ -486,18 +486,18 @@ describe("web app", () => {
     expect((await token({ grant_type: "authorization_code", code: code2, client_id: c.clientId, client_secret: c.clientSecret!, code_verifier: "s".repeat(43) })).status).toBe(400);
     const code3 = await store.putCode({ accountId: a.id, clientId: c.clientId, redirectUri: "https://claude.ai/cb", codeChallenge: challenge, scope: "mcp", resource: `${origin}/mcp` });
     const ok = await (await token({ grant_type: "authorization_code", code: code3, client_id: c.clientId, client_secret: c.clientSecret!, code_verifier: "r".repeat(43) })).json();
-    const page = await (await get("/", cookie)).text();
+    const page = await (await get("/mcp-access", cookie)).text();
     expect(page).toContain("Connected apps");
     expect(page).not.toContain(ok.access_token);
     const [g] = await store.listGrants(a.id);
-    expect((await post("/apps/revoke", { id: g.id }, cookie)).headers.get("location")).toBe("/?n=appgone");
+    expect((await post("/apps/revoke", { id: g.id }, cookie)).headers.get("location")).toBe("/mcp-access?n=appgone");
     expect(await store.checkAccessToken(ok.access_token)).toBeNull();
   });
 
   it("changes the password (other sessions end) and deletes the account", async () => {
     const { a, cookie } = await signedIn();
     const res = await post("/password", { password: "my new long password", confirm: "my new long password" }, cookie);
-    expect(res.headers.get("location")).toBe("/?n=password");
+    expect(res.headers.get("location")).toBe("/settings?n=password");
     expect((await get("/", cookie)).headers.get("location")).toBe("/login");
     const fresh = sessionFrom(res);
     expect((await get("/", fresh)).status).toBe(200);

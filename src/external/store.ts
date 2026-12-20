@@ -184,6 +184,11 @@ export class ExternalStore {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
+  /** The database (its queries run after the tables exist), sealer and clock, for stores that sit beside this one (Instagram automation). */
+  parts(): { db: Db; query: <R = Record<string, unknown>>(sql: string, params?: unknown[]) => Promise<R[]>; sealer: Sealer; now: () => Date } {
+    return { db: this.db, query: (sql, params) => this.q(sql, params), sealer: this.sealer, now: this.now };
+  }
+
   /** Creates the tables once per process (idempotent), before the first query. */
   private async q<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<R[]> {
     let ready = migrated.get(this.db);

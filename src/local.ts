@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { handleAutomationCron, handleMetaWebhook, readAutomationConfig } from "./automation/webhook.js";
 import { handleDashboard, type Form } from "./dashboard/handler.js";
 import { deps, handleMcp } from "./handler.js";
 
@@ -25,6 +26,17 @@ createServer(async (req, res) => {
   const raw = req.method === "POST" ? await readBody(req) : "";
   if (raw === null) return void res.writeHead(413).end();
 
+  if (path === "/api/meta-webhook" || path === "/api/automation-cron") {
+    const d = deps();
+    const d2 = { store: d.store, config: d.config, automation: readAutomationConfig() };
+    const out =
+      path === "/api/meta-webhook"
+        ? await handleMetaWebhook({ method: req.method ?? "GET", url: req.url ?? "/", headers: req.headers, rawBody: raw }, d2)
+        : await handleAutomationCron(req.headers.authorization, d2);
+    res.writeHead(out.status, { "content-type": "text/plain; charset=utf-8" }).end(out.body);
+    await out.work;
+    return;
+  }
   if (path === "/mcp" || path === "/api/mcp") {
     let body: unknown;
     if (req.method === "POST") {
