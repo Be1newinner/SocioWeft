@@ -1,4 +1,6 @@
 import { LOGO_MARK } from "../dashboard/brand.js";
+import { uploadsOn } from "../media/storage.js";
+import { imageUploadField } from "../media/uploadScript.js";
 import { alert, APP, appShell, esc, field } from "../dashboard/pages.js";
 import type { Account } from "../external/store.js";
 import { MAX_BIO, MAX_LINK_TITLE, MAX_LINKS, MAX_PAGE_TITLE, MAX_URL, THEMES, type Theme } from "./rules.js";
@@ -166,6 +168,7 @@ export function bioEditorPage(v: EditorView): string {
       ${field("Bio", `<textarea name="bio" maxlength="${MAX_BIO}" rows="3" style="font:inherit;padding:9px 12px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);width:100%">${val("bio", p?.bio)}</textarea>`, `up to ${MAX_BIO} characters`)}
       <div class="fields">${field("Picture address", `<input name="avatar" type="url" maxlength="${MAX_URL}" placeholder="https://…/photo.jpg" value="${val("avatarUrl", p?.avatarUrl)}">`, "optional, https only")}
       ${field("Colours", `<select name="theme">${THEMES.map((t) => `<option value="${t}"${t === theme ? " selected" : ""}>${esc(THEME_NAMES[t])}</option>`).join("")}</select>`)}</div>
+      ${uploadsOn() ? imageUploadField("bio-avatar", "avatar") : ""}
       <label class="checks" style="margin:0"><span style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" name="published" value="1"${published ? " checked" : ""}> Published: anyone with the address can see the page</span></label>
       <div><button class="btn primary" type="submit">${p ? "Save page" : "Create page"}</button></div></form></div></section>`;
 

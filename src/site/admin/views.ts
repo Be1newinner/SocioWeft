@@ -1,4 +1,6 @@
 import { alert, esc, navIcon, shellFrame, when } from "../../dashboard/pages.js";
+import { uploadsOn } from "../../media/storage.js";
+import { imageUploadField } from "../../media/uploadScript.js";
 import type { Account } from "../../external/store.js";
 import { renderMarkdown } from "../markdown.js";
 import { isLive, SETTING_LIMITS, type AccountRowView, type AdminLogEntry, type Message, type Post, type SitePage, type SiteSettings } from "../store.js";
@@ -170,6 +172,7 @@ export function postEditPage(v: PostForm, categories: string[]): string {
         ${f("SEO title", "seoTitle", 70, "(optional, 60 characters is ideal)")}
         ${f("SEO description", "seoDescription", 170, "(optional, defaults to the summary)")}
         ${f("Share image URL", "coverUrl", 500, "(optional https address, used for link previews only)", ' type="url"')}
+        ${uploadsOn() ? imageUploadField("blog-cover", "coverUrl") : ""}
       </section>
     </div>
   </form>

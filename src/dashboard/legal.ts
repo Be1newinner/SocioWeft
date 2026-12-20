@@ -93,8 +93,8 @@ export function privacyPage(o: LegalOpts): string {
 <li><b>Access tokens:</b> connector tokens and OAuth tokens for Claude are stored only as SHA-256 hashes.</li>
 <li><b>Activity log:</b> your last 1,000 tool calls: when, which token or app, which tool, its arguments (for example a keyword, a URL, or a reply you approved), the target and whether it was allowed, a dry run, applied or failed. We never log keys or the data a service sends back.</li>
 <li><b>Short-lived records</b> in Redis that expire on their own: rate-limit counters (minutes to an hour), and one-time links to confirm your email (24 hours) or reset your password (1 hour).</li>
-<li><b>Uploaded media:</b> photos and videos you upload to the post scheduler, kept in object storage under your account so Instagram can download them when the post goes out.</li>
-<li><b>A session cookie</b> that keeps you signed in for 12 hours. We use no analytics, advertising or tracking cookies. The pages run no scripts, except the post scheduler's upload button, which only sends the file you pick to storage.</li>
+<li><b>Uploaded media:</b> photos, videos and images you upload (to the post scheduler, your link-in-bio page, report branding or Business Profile posts), kept in object storage under your account. Images for public pages and posts can be seen by anyone with their link.</li>
+<li><b>A session cookie</b> that keeps you signed in for 12 hours. We use no analytics, advertising or tracking cookies. The pages run no scripts, except upload buttons, which only send the file you pick to storage.</li>
 </ul>
 
 <h2>Data from your connected services</h2>

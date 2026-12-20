@@ -1,4 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
+import { uploadsOn } from "../media/storage.js";
+import { imageUploadField } from "../media/uploadScript.js";
 import { alert, APP, appShell, esc, field, when } from "../dashboard/pages.js";
 import type { DashboardConfig } from "../external/config.js";
 import type { Account, Connections, ExternalStore } from "../external/store.js";
@@ -136,6 +138,7 @@ function businessPage(account: Account, d: PageData, notice?: string | null, err
           <div class="body"><form method="post" action="/business/post" style="display:grid;gap:12px">${field("Update", `<textarea name="summary" rows="3" required maxlength="${MAX_POST}" style="font:inherit;padding:9px 12px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);width:100%"></textarea>`, `up to ${MAX_POST} characters`)}
             <div class="fields">${field("Button", `<select name="cta"><option value="">No button</option>${CTA_TYPES.map((t) => `<option value="${t}">${esc(t.replace(/_/g, " ").toLowerCase())}</option>`).join("")}</select>`)}${field("Button link", `<input name="url" type="url" maxlength="2000" placeholder="https://www.yoursite.com/offer">`, "not needed for Call")}</div>
             ${field("Photo address", `<input name="photo" type="url" maxlength="2000" placeholder="https://…/photo.jpg">`, "optional; a public https JPG or PNG Google can download")}
+            ${uploadsOn() ? imageUploadField("gbp-photo", "photo") : ""}
             <div><button class="btn primary" type="submit">Post update</button></div></form>
           ${
             d.posts.length

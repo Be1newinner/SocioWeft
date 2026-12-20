@@ -1,4 +1,6 @@
 import { alert, APP, appShell, esc, field } from "../dashboard/pages.js";
+import { uploadsOn } from "../media/storage.js";
+import { imageUploadField } from "../media/uploadScript.js";
 import type { DashboardConfig } from "../external/config.js";
 import type { Mailer } from "../external/mail.js";
 import { normalEmail, validEmail, type Account, type ExternalStore } from "../external/store.js";
@@ -105,6 +107,7 @@ function reportsPage(v: { account: Account & { workspace?: WorkspaceBadge }; can
       <div class="body"><form method="post" action="/reports/client/branding" style="display:grid;gap:12px"><div class="fields">${field("Name on the report", `<input name="name" maxlength="60" value="${esc(b.brandName ?? "")}" placeholder="Your agency">`)}${field("Footer", `<input name="footer" maxlength="120" value="${esc(b.footer ?? "")}" placeholder="Prepared by … · hello@agency.com">`)}</div>
       <div class="fields">${field("Main colour", `<input name="primary" type="color" value="${esc(b.primary)}" style="min-width:80px">`)}${field("Accent colour", `<input name="accent" type="color" value="${esc(b.accent)}" style="min-width:80px">`)}</div>
       ${field("Logo address", `<input name="logo" type="url" maxlength="2000" value="${esc(b.logoSource ?? "")}" placeholder="https://…/logo.png">`, "a PNG or JPEG under 1 MB, on a public https address; it's downloaded once and kept")}
+      ${uploadsOn() ? imageUploadField("report-logo", "logo") : ""}
       ${b.logo ? `<label class="checks" style="margin:0"><span style="display:flex;gap:10px;align-items:center;font-size:14px"><input type="checkbox" name="remove_logo" value="1"> Remove the logo</span></label>` : ""}
       <div><button class="btn primary" type="submit">Save branding</button></div></form></div></section>`
     : `<section class="panel" id="branding"><header><h2>Branding</h2><p>Your agency's admin sets the logo and colours.</p></header><div class="body"></div></section>`;

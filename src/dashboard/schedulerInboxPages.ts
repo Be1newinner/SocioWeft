@@ -1,4 +1,5 @@
 import type { Account } from "../external/store.js";
+import { uploadField } from "../media/uploadScript.js";
 import { APP, appShell, esc } from "./pages.js";
 import { CAPTION_MAX, TIME_ZONES, utcToZoned } from "../automation/publisher.js";
 import { LEAD_STATUSES, type Contact, type LeadStatus, type SavedReply, type ScheduledPost } from "../automation/scheduleInboxStore.js";
@@ -224,11 +225,7 @@ function postForm(v: SchedulerView): string {
 
 /** The upload button: hidden until its script runs, which then adds each uploaded file's link to the box above. */
 function uploadBlock(): string {
-  return `<div id="upload" data-endpoint="/automation/instagram/scheduler/upload" hidden><div style="display:grid;gap:6px">
-      <span class="small">Or upload from your device: JPEG photos up to 8 MB, MP4 or MOV videos up to 300 MB</span>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input type="file" id="upload-file" accept="image/jpeg,video/mp4,video/quicktime" multiple><button class="btn" type="button" id="upload-btn">Upload</button></div>
-      <span id="upload-status" class="small soft" role="status" aria-live="polite"></span>
-    </div></div><script src="/automation/instagram/scheduler/upload.js" defer></script>`;
+  return uploadField({ endpoint: "/automation/instagram/scheduler/upload", target: "media", mode: "append", multiple: true, accept: "image/jpeg,video/mp4,video/quicktime", hint: "Or upload from your device: JPEG photos up to 8 MB, MP4 or MOV videos up to 300 MB" });
 }
 
 function postItem(p: ScheduledPost, v: SchedulerView): string {

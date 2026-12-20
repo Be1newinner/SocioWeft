@@ -97,16 +97,15 @@ describe("scheduler uploads", () => {
     expect(out.status).toBe(503);
   });
 
-  it("serves the upload script and loosens the page's policy only for the bucket", async () => {
+  it("shows the upload button and loosens the page's policy only for the bucket", async () => {
     const { out, ctx } = await setup();
-    await handleSchedulerInbox(ctx("automation/instagram/scheduler/upload.js", "GET"));
-    expect(out).toMatchObject({ status: 200, type: "text/javascript; charset=utf-8", body: expect.stringContaining("upload-btn") });
     await handleSchedulerInbox(ctx("automation/instagram/scheduler", "GET"));
-    expect(out.body).toContain('id="upload"');
+    expect(out.body).toContain('data-endpoint="/automation/instagram/scheduler/upload" data-target="media" data-mode="append"');
+    expect(out.body).toContain('<script src="/uploads/upload.js" defer></script>');
     expect(out.headers?.["content-security-policy"]).toContain("connect-src 'self' https://br-snowy-hill.storage.c-10.us-east-2.aws.neon.tech;");
     expect(out.headers?.["content-security-policy"]).toContain("script-src 'self';");
     await handleSchedulerInbox(ctx("automation/instagram/scheduler", "GET", {}, null));
-    expect(out.body).not.toContain('id="upload"');
+    expect(out.body).not.toContain("data-upload");
     expect(out.headers).toBeUndefined();
   });
 

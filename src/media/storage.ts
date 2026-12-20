@@ -62,6 +62,31 @@ const PREVIEW_SECONDS = 5 * 60;
 const KEY = /^accounts\/[A-Za-z0-9_-]{1,80}\/\d{6}\/[0-9a-f-]{36}\.(jpg|mp4|mov)$/;
 export const PRIVATE_MEDIA_PATH = "/automation/instagram/scheduler/media/";
 
+/**
+ * Images shown on public pages or fetched by other services (a link-in-bio
+ * picture, a report logo, a Business Profile post photo, a blog share image).
+ * They live under public/ and anyone with the link can see them: served by the
+ * app at /media/<key> (or from MEDIA_PUBLIC_BASE_URL). Site-wide images (the
+ * owner's admin panel) go under public/site/.
+ */
+export const IMAGE_KINDS = {
+  "bio-avatar": { label: "picture", types: ["image/jpeg", "image/png", "image/webp"], maxBytes: 2 * 1024 * 1024, scope: "account" },
+  "report-logo": { label: "logo", types: ["image/jpeg", "image/png"], maxBytes: 1024 * 1024, scope: "account" },
+  "gbp-photo": { label: "photo", types: ["image/jpeg", "image/png"], maxBytes: 4 * 1024 * 1024, scope: "account" },
+  "blog-cover": { label: "image", types: ["image/jpeg", "image/png", "image/webp"], maxBytes: 4 * 1024 * 1024, scope: "site" },
+} as const satisfies Record<string, { label: string; types: readonly string[]; maxBytes: number; scope: "account" | "site" }>;
+export type ImageKind = keyof typeof IMAGE_KINDS;
+export const isImageKind = (k: string): k is ImageKind => Object.hasOwn(IMAGE_KINDS, k);
+
+const IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+/** The type each public image is served with, from its key's extension (never from the stored object). */
+export const IMAGE_TYPE_BY_EXT: Record<string, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
+const KIND_PART = Object.keys(IMAGE_KINDS).join("|");
+const PUBLIC_KEY = new RegExp(`^public\\/(accounts\\/[A-Za-z0-9_-]{1,80}|site)\\/(${KIND_PART})\\/\\d{6}\\/[0-9a-f-]{36}\\.(jpg|png|webp)$`);
+export const PUBLIC_MEDIA_PATH = "/media/";
+export const validPublicKey = (key: string): boolean => PUBLIC_KEY.test(key);
+const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
+
 export const validKey = (key: string): boolean => KEY.test(key);
 export const keyBelongsTo = (key: string, accountId: string): boolean => validKey(key) && key.startsWith(`accounts/${accountId}/`);
 
@@ -113,6 +138,37 @@ export class MediaStorage {
     return { uploadUrl: signed.url, headers: { "content-type": file.type }, key, mediaLine: t.kind === "video" ? `video: ${stored}` : stored };
   }
 
+  /** Checks an image before upload; a signed PUT for it, or what's wrong. `owner` is the account, or "site" for the admin panel. */
+  async imageTicket(kind: ImageKind, owner: { accountId: string } | "site", file: { name: string; type: string; size: number }): Promise<{ uploadUrl: string; headers: Record<string, string>; key: string; url: string } | { error: string }> {
+    const k = IMAGE_KINDS[kind];
+    if (!(k.types as readonly string[]).includes(file.type)) return { error: `Pick a ${k.types.map((t) => IMAGE_EXT[t].toUpperCase().replace("JPG", "JPEG")).join(" or ")} ${k.label}.` };
+    if (!Number.isInteger(file.size) || file.size <= 0) return { error: "That file is empty." };
+    if (file.size > k.maxBytes) return { error: `That ${k.label} is too big: up to ${mb(k.maxBytes)}.` };
+    if ((k.scope === "site") !== (owner === "site")) return { error: "This image can't be uploaded here." };
+    const month = this.now().toISOString().slice(0, 7).replace("-", "");
+    const where = owner === "site" ? "site" : `accounts/${owner.accountId}`;
+    const key = `public/${where}/${kind}/${month}/${this.newId()}.${IMAGE_EXT[file.type]}`;
+    if (!validPublicKey(key)) return { error: "This account can't upload files." };
+    const url = new URL(this.objectUrl(key));
+    url.searchParams.set("X-Amz-Expires", String(UPLOAD_SECONDS));
+    const signed = await this.aws.sign(url.toString(), { method: "PUT", headers: { "content-type": file.type, "content-length": String(file.size) }, aws: { signQuery: true, allHeaders: true } });
+    return { uploadUrl: signed.url, headers: { "content-type": file.type }, key, url: this.publicImageUrl(key) };
+  }
+
+  /** Where anyone sees a public image: MEDIA_PUBLIC_BASE_URL, or the app's own /media/ route. */
+  publicImageUrl(key: string): string {
+    return this.cfg.publicBaseUrl ? `${this.cfg.publicBaseUrl}/${key}` : `${this.cfg.appUrl}${PUBLIC_MEDIA_PATH}${key}`;
+  }
+
+  /** Reads a public image from the bucket, for the /media/ route; null when it isn't there. */
+  async readPublic(key: string, fetchImpl: typeof fetch = fetch): Promise<{ body: ArrayBuffer; type: string } | null> {
+    if (!validPublicKey(key)) return null;
+    const res = await fetchImpl(await this.signedGet(key, 60));
+    if (!res.ok) return null;
+    const type = IMAGE_TYPE_BY_EXT[key.slice(key.lastIndexOf(".") + 1)];
+    return { body: await res.arrayBuffer(), type };
+  }
+
   /** A signed GET for a key. */
   async signedGet(key: string, seconds: number): Promise<string> {
     const url = new URL(this.objectUrl(key));
@@ -152,3 +208,6 @@ export function openMediaStorage(env: NodeJS.ProcessEnv = process.env): MediaSto
   const cfg = readMediaStorage(env);
   return cfg ? new MediaStorage(cfg) : null;
 }
+
+/** True when uploads are set up, so forms show their upload buttons. */
+export const uploadsOn = (env: NodeJS.ProcessEnv = process.env): boolean => readMediaStorage(env) !== null;

@@ -45,6 +45,8 @@ import { DEFAULT_CONTACT_EMAIL } from "./legal.js";
 import { handleAdmin, isOwner } from "../site/admin/routes.js";
 import { handleSite } from "../site/routes.js";
 import { SiteStore } from "../site/store.js";
+import { isImageKind, IMAGE_KINDS, openMediaStorage, PUBLIC_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
+import { UPLOAD_SCRIPT, UPLOAD_SCRIPT_PATH } from "../media/uploadScript.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, NAV_COOKIE, resetPage, shellPrefs, signupPage, type HomeTab, type HomeView } from "./pages.js";
 import { dashboardOverview, handleInsights } from "../insights/routes.js";
 
@@ -138,8 +140,24 @@ const SECURITY_HEADERS = {
   "cache-control": "no-store",
 };
 
+/** Media storage for upload buttons and /media/ (src/media/storage.ts); tests set their own. */
+let mediaOverride: MediaStorage | null | undefined;
+export function setMediaForTests(m: MediaStorage | null | undefined): void {
+  mediaOverride = m;
+}
+const media = (): MediaStorage | null => (mediaOverride !== undefined ? mediaOverride : openMediaStorage());
+
+/** A page with an upload button also allows the app's own script and uploads to the bucket. */
+function withUploads(csp: string, origin: string): string {
+  if (csp.includes("script-src")) return csp;
+  return csp.replace("form-action", `script-src 'self'; connect-src 'self' ${origin}; form-action`);
+}
+
 function html(res: ServerResponse, status: number, body: string, headers: Record<string, string | string[]> = {}) {
-  res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...SECURITY_HEADERS, ...headers }).end(body);
+  const all: Record<string, string | string[]> = { "content-type": "text/html; charset=utf-8", ...SECURITY_HEADERS, ...headers };
+  const m = body.includes(`src="${UPLOAD_SCRIPT_PATH}"`) ? media() : null;
+  if (m) all["content-security-policy"] = withUploads(String(all["content-security-policy"]), m.origin());
+  res.writeHead(status, all).end(body);
 }
 
 function redirect(res: ServerResponse, to: string, headers: Record<string, string | string[]> = {}) {
@@ -242,6 +260,27 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // OAuth endpoints for machines (discovery, registration, tokens): called from other origins, so before the form check.
   if (await handleOAuthApi(req, res, route, raw as Record<string, unknown>, { store, base, ip })) return;
+
+  // Uploaded images anyone may see (a link-in-bio picture, a report logo, a post photo), and the upload buttons' script.
+  if (route === UPLOAD_SCRIPT_PATH.slice(1) && method === "GET") {
+    res.writeHead(200, { ...SECURITY_HEADERS, "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=3600" }).end(UPLOAD_SCRIPT);
+    return;
+  }
+  if (route.startsWith(PUBLIC_MEDIA_PATH.slice(1)) && method === "GET") {
+    const m = media();
+    const file = m ? await m.readPublic(route.slice(PUBLIC_MEDIA_PATH.length - 1), deps.fetch as typeof fetch | undefined).catch(() => null) : null;
+    if (!file) return html(res, 404, "Not found");
+    res.writeHead(200, {
+      "content-type": file.type,
+      "content-length": String(file.body.byteLength),
+      // Each key is a new file, so it never changes.
+      "cache-control": "public, max-age=31536000, immutable",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "x-content-type-options": "nosniff",
+      "cross-origin-resource-policy": "cross-origin",
+    }).end(Buffer.from(file.body));
+    return;
+  }
 
   if (method === "POST" && !sameOrigin(config, req)) return html(res, 403, "Refused: this form must be sent from the app's own pages.");
 
@@ -633,6 +672,22 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const pick = ig.accounts.find((x) => x.id === val("ig", 40));
     if (!pick) return home({ error: "Pick one of the Instagram accounts listed." }, 400);
     return saved("instagram", { ...ig, igUserId: pick.id, username: pick.username }, "igsaved");
+  }
+
+  // Upload buttons for images (src/media/uploadScript.ts): a signed upload link for this workspace, or for the site (owners only).
+  if (route === "uploads/image" && method === "POST") {
+    const reply = (status: number, body: unknown) => void res.writeHead(status, { ...SECURITY_HEADERS, "content-type": "application/json" }).end(JSON.stringify(body));
+    const m = media();
+    const kind = (f.kind ?? "").trim();
+    if (!m) return reply(503, { error: "File uploads aren't set up on this server. Paste a link instead." });
+    if (!isImageKind(kind)) return reply(400, { error: "Unknown kind of image." });
+    const site = IMAGE_KINDS[kind].scope === "site";
+    if (site && !isOwner(config, account)) return reply(403, { error: "Only the site's owners can upload this." });
+    if (!(await store.underLimit(`media:image:${me.id}`, 60, 3600))) return reply(429, { error: "Too many uploads in an hour. Wait a bit and try again." });
+    const t = await m.imageTicket(kind, site ? "site" : { accountId: account.id }, { name: (f.name ?? "").slice(0, 200), type: (f.type ?? "").trim().slice(0, 100), size: Number((f.size ?? "").slice(0, 20)) });
+    if ("error" in t) return reply(400, t);
+    await store.log(account.id, { who, tool: null, resource: "media", target: `upload ${kind}`, outcome: "applied", params: { key: t.key, bytes: Number(f.size) } });
+    return reply(200, t);
   }
 
   // Automation > Instagram: the post scheduler and the inbox (src/dashboard/schedulerInbox.ts).

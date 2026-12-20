@@ -5,7 +5,6 @@ import { ScheduleInboxStore, LEAD_STATUSES, MAX_SAVED_REPLIES, type LeadStatus }
 import { checkPost, publishPostNow, validTimeZone, type PublishDeps } from "../automation/publisher.js";
 import { GraphClient } from "../instagram/graph.js";
 import { keyBelongsTo, openMediaStorage, PRIVATE_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
-import { UPLOAD_SCRIPT } from "../media/uploadScript.js";
 import { qstashConfigured } from "../queue/qstash.js";
 import {
   fillTemplate,
@@ -132,12 +131,7 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
   const publishDeps: PublishDeps = { automation, store, meta: config.meta, client: () => user, now, media: storage };
   const sendJson = (status: number, body: unknown) => (ctx.send ? ctx.send(status, "application/json", JSON.stringify(body)) : ctx.render(status, JSON.stringify(body)));
 
-  // Media uploads: the button's script, a signed upload link, and the owner's preview of a private file.
-  if (route === "automation/instagram/scheduler/upload.js" && method === "GET") {
-    if (ctx.send) ctx.send(200, "text/javascript; charset=utf-8", UPLOAD_SCRIPT);
-    else ctx.render(404, "");
-    return true;
-  }
+  // Media uploads: a signed upload link, and the owner's preview of a private file.
   if (route === "automation/instagram/scheduler/upload" && method === "POST") {
     if (!storage) {
       sendJson(503, { error: "File uploads aren't set up on this server. Paste a public link instead." });

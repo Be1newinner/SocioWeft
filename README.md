@@ -262,9 +262,20 @@ download link good for 6 hours, so scheduled posts work however far ahead they
 are. With a `public_read` bucket (or a CDN in front of one), set
 `MEDIA_PUBLIC_BASE_URL` to its address and posts keep the public link instead.
 
+**Image uploads elsewhere.** The same storage adds an upload button next to
+every image field: the link-in-bio picture, the client report logo, Business
+Profile post photos, and blog share images in the admin panel (owners only).
+Pasting a link still works. These images are public (they show on public pages
+or are downloaded by Google or the report builder), so they live under
+`public/accounts/<account id>/<kind>/` (or `public/site/` for the admin panel)
+and the app serves them at `<DASHBOARD_URL>/media/<key>` with their type taken
+from the file name, cached for a year. Limits: picture 2 MB (JPEG, PNG, WebP),
+logo 1 MB (PNG, JPEG), post photo 4 MB (JPEG, PNG), blog image 4 MB.
+
 Neon-created buckets allow uploads from any web origin (CORS), so nothing more
-is needed. The scheduler page allows scripts from the app itself and
-connections to the bucket's address only.
+is needed. Pages with an upload button allow scripts from the app itself
+(`/uploads/upload.js`) and connections to the bucket's address only; other
+pages still run no scripts.
 
 ## Use it (each account)
 
