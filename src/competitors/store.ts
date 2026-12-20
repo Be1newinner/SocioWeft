@@ -184,7 +184,7 @@ export class CompetitorStore {
     const today = `${dayOf(this.now())}T00:00:00.000Z`;
     return (
       await this.q<CompetitorRow>(
-        `SELECT ${COLS} FROM mcpx_competitors WHERE last_attempt_at IS NULL OR last_attempt_at < $1 ORDER BY added_at LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`,
+        `SELECT ${COLS} FROM mcpx_competitors WHERE last_attempt_at IS NULL OR last_attempt_at < $1 ORDER BY (last_attempt_at IS NOT NULL), last_attempt_at, added_at, id LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`,
         [today],
       )
     ).map(competitor);

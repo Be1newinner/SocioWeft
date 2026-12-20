@@ -78,15 +78,22 @@ export async function runDailySnapshots(o: RunOptions): Promise<RunSummary> {
   const perAccount = new Map<string, { saved: number; failed: number }>();
   const summary: RunSummary = { checked: 0, saved: 0, failed: 0, accounts: 0, unfinished: false };
 
+  // An account whose hourly limit runs out is skipped for the rest of the run, across batches.
+  const limited = new Set<string>();
   while (clock() < o.deadline) {
     const due = (await o.competitors.due(o.batch ?? 25)).filter((c) => !seen.has(c.id));
     if (!due.length) break;
-    // One Instagram client per account; an account whose hourly limit runs out is skipped for the rest of the run.
+    // One Instagram client per account. One account whose connections can't be read must not stop the others.
     const byAccount = new Map<string, Competitor[]>();
     for (const c of due) byAccount.set(c.accountId, [...(byAccount.get(c.accountId) ?? []), c]);
     const clients = new Map<string, InstagramDeps>();
-    for (const accountId of byAccount.keys()) clients.set(accountId, clientFor(await o.external.connections(accountId)));
-    const limited = new Set<string>();
+    for (const accountId of byAccount.keys()) {
+      try {
+        clients.set(accountId, clientFor(await o.external.connections(accountId)));
+      } catch (e) {
+        console.error(`Competitor snapshots: couldn't read the connections of ${accountId}:`, e);
+      }
+    }
 
     await pool(due, o.concurrency ?? 4, async (c) => {
       // Out of time: leave it due, for the next run.
@@ -101,7 +108,15 @@ export async function runDailySnapshots(o: RunOptions): Promise<RunSummary> {
         tally.failed++;
         return;
       }
-      const r = await snapshotOne(o.competitors, clients.get(c.accountId)!, c);
+      const client = clients.get(c.accountId);
+      let r: Awaited<ReturnType<typeof snapshotOne>>;
+      try {
+        if (!client) throw new Error("This account's connections couldn't be read. It tries again on the next run.");
+        r = await snapshotOne(o.competitors, client, c);
+      } catch (e) {
+        await o.competitors.recordError(c.id, e instanceof Error ? e.message : String(e)).catch((err) => console.error("Couldn't record a competitor error:", err));
+        r = { ok: false, error: e instanceof Error ? e.message : String(e), kind: "other" };
+      }
       if (r.ok) {
         summary.saved++;
         tally.saved++;
