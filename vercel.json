@@ -1,0 +1,26 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [
+    { "source": "/mcp", "destination": "/api/mcp" },
+    { "source": "/((?!api/).*)", "destination": "/api/dashboard?route=$1" }
+  ],
+  "functions": {
+    "api/cron/publish.ts": { "maxDuration": 60 },
+    "api/cron/daily.ts": { "maxDuration": 60 },
+    "api/mcp.ts": { "maxDuration": 60 },
+    "api/dashboard.ts": { "maxDuration": 15 },
+    "api/meta-webhook.ts": { "maxDuration": 60 },
+    "api/automation-cron.ts": { "maxDuration": 60 },
+    "api/cron/competitors.ts": { "maxDuration": 60 },
+    "api/cron/ai-visibility.ts": { "maxDuration": 60 },
+    "api/cron/reports.ts": { "maxDuration": 300 },
+    "api/jobs.ts": { "maxDuration": 60 }
+  },
+  "crons": [
+    { "path": "/api/cron/competitors", "schedule": "30 0 * * *" },
+    { "path": "/api/cron/daily", "schedule": "10 1 * * *" },
+    { "path": "/api/cron/ai-visibility", "schedule": "15 1 * * *" },
+    { "path": "/api/cron/reports", "schedule": "30 2 * * *" }
+  ]
+}
