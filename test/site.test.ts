@@ -74,6 +74,16 @@ describe("tool catalog", () => {
   });
 });
 
+describe("page layout", () => {
+  it("stacks every section: heading and description above the content, never beside it", async () => {
+    const { STYLE } = await import("../src/dashboard/pages.js");
+    const panelRules = STYLE.split("}").filter((r) => /\.panel\s*\{/.test(r));
+    expect(panelRules.length).toBeGreaterThan(0);
+    for (const r of panelRules) expect(r).toContain("grid-template-columns:minmax(0,1fr)");
+    expect(STYLE).not.toMatch(/\.panel\{grid-template-columns:\d+px/);
+  });
+});
+
 describe("owner check", () => {
   it("reads OWNER_EMAILS and needs a confirmed email", () => {
     const config = readDashboardConfig({ OWNER_EMAILS: " Boss@Acme.io, , other@acme.io " });

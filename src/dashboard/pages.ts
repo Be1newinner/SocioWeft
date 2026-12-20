@@ -120,10 +120,11 @@ form{margin:0}
 .steps li.done::before{content:"✓";background:var(--good-bg);border-color:transparent;color:var(--good)}
 .steps li.done a{color:var(--ink-soft);font-weight:500;text-decoration:line-through;text-decoration-thickness:1px}
 @media (min-width:880px){.steps ol{grid-template-columns:repeat(4,1fr)}}
-.panel{display:grid;gap:14px 40px;padding:36px 0;border-top:1px solid var(--line);scroll-margin-top:16px}
+/* A section: its heading and description on top, its content below, full width. */
+.panel{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding:32px 0;border-top:1px solid var(--line);scroll-margin-top:16px}
 .panel:first-of-type{border-top:0;padding-top:4px}
-.panel>header p{margin-top:8px;font-size:14px;color:var(--ink-soft);max-width:40ch}
-@media (min-width:880px){.panel{grid-template-columns:260px minmax(0,1fr)}}
+.panel>header h2{font-size:22px}
+.panel>header p{margin-top:6px;font-size:14.5px;color:var(--ink-soft);max-width:72ch}
 .body{min-width:0;display:grid;gap:14px;align-content:start}
 
 /* Connections as a patch bay */
