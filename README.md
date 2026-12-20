@@ -681,7 +681,11 @@ for the last 7, 30 or 90 days. Claude reads the same through `bio_page` and
   redirects with a 302 to the address saved for that link. The destination
   never comes from the request, and the link must belong to that handle's
   published page and be shown, so the address can't be used as an open
-  redirect. The saved address is checked again before redirecting.
+  redirect. The saved address is checked again before redirecting. The
+  redirect adds SocioWeft's UTM tags (`utm_medium=bio`,
+  `utm_content=link_<id>`, see `src/attribution/utm.ts`) so the post-to-sale
+  report can credit sales to each bio link; a saved link that already has its
+  own `utm_` tags is left as written.
 - **What's counted, and what isn't kept**: each view or click keeps its time,
   the link, the referring site's host name only (`instagram.com`, never the
   full URL), the device kind (phone, tablet, computer) and the country code
