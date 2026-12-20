@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { handleAutomationCron, handleMetaWebhook, readAutomationConfig } from "./automation/webhook.js";
 import { handleDashboard, type Form } from "./dashboard/handler.js";
+import { handleDailyCron } from "./dailyCron.js";
 import { deps, handleMcp } from "./handler.js";
 
 /**
@@ -26,6 +27,7 @@ createServer(async (req, res) => {
   const raw = req.method === "POST" ? await readBody(req) : "";
   if (raw === null) return void res.writeHead(413).end();
 
+  if (path === "/api/cron/daily") return handleDailyCron(req, res);
   if (path === "/api/meta-webhook" || path === "/api/automation-cron") {
     const d = deps();
     const d2 = { store: d.store, config: d.config, automation: readAutomationConfig() };

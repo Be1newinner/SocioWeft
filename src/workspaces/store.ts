@@ -352,6 +352,12 @@ export class WorkspaceStore {
     return rows.length;
   }
 
+  /** The agency a client belongs to, or null for anyone's own account. */
+  async agencyOf(workspaceId: string): Promise<string | null> {
+    const [w] = await this.q<{ created_by: string }>(`SELECT created_by FROM mcpx_workspaces WHERE id = $1`, [workspaceId]);
+    return w?.created_by ?? null;
+  }
+
   /** Who should hear about a workspace by email: a client's agency admin, or the account itself. Never a client's made-up address. */
   async contactEmails(workspaceId: string): Promise<string[]> {
     const [w] = await this.q<{ created_by: string }>(`SELECT created_by FROM mcpx_workspaces WHERE id = $1`, [workspaceId]);

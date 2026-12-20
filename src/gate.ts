@@ -24,7 +24,7 @@ export interface GoogleReadEntry {
 
 /** One call to an outside service (PageSpeed, Bing, IndexNow, DataForSEO, Clarity, Instagram) or the site audit. */
 export interface ExternalCallEntry {
-  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity" | "instagram" | "meta-ads" | "link-in-bio" | "business-profile" | "rank-tracker";
+  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity" | "instagram" | "meta-ads" | "link-in-bio" | "business-profile" | "rank-tracker" | "client-report";
   /** The page, site or service the call is about. */
   target: string;
   /** The tool's arguments (never the API key, never the answer). */

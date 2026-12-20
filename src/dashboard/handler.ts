@@ -34,6 +34,7 @@ import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
 import { BioStore } from "../linkbio/store.js";
 import { handleBusiness } from "../gbp/routes.js";
 import { handleRanks } from "../ranks/routes.js";
+import { handleClientReports } from "../clientReports/routes.js";
 import { defaultHttp } from "../seo/http.js";
 import { handleWorkspaces, WORKSPACE_COOKIE } from "../workspaces/routes.js";
 import { cleanWorkspaceName, mayPost, WorkspaceStore, type Kind } from "../workspaces/store.js";
@@ -637,6 +638,17 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       cookie: (name, value, maxAge) => cookie(config, name, value, maxAge),
       html: (status, body) => html(res, status, body),
       redirect: (to, headers) => redirect(res, to, headers ?? {}),
+    })
+  )
+    return;
+
+  // Branded monthly client reports (src/clientReports).
+  if (
+    await handleClientReports({
+      route, method, query, form: f, account, me, canEdit: role !== "viewer", store, workspaces, config, mailer, fetch: deps.fetch,
+      html: (status, body) => html(res, status, body),
+      redirect: (to) => redirect(res, to),
+      file: (body, type, name) => void res.writeHead(200, { ...SECURITY_HEADERS, "content-type": type, "content-disposition": `attachment; filename="${name}"`, "content-length": String(body.length) }).end(body),
     })
   )
     return;
