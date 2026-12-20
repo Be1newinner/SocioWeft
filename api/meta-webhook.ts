@@ -23,7 +23,7 @@ async function handle(request: Request): Promise<Response> {
     { store: d.store, config: d.config, automation: readAutomationConfig() },
   );
   if (out.work) waitUntil(out.work);
-  return new Response(out.body, { status: out.status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+  return new Response(out.body, { status: out.status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 }
 
 export const GET = handle;

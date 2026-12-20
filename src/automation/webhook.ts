@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { cronRefusal } from "../cronAuth.js";
 import type { DashboardConfig } from "../external/config.js";
 import type { ExternalStore } from "../external/store.js";
 import type { FetchLike } from "../gate.js";
@@ -93,7 +94,9 @@ export async function handleMetaWebhook(req: WebhookRequest, d: WebhookDeps): Pr
   if (req.method === "GET") {
     const q = new URL(req.url, "http://localhost").searchParams;
     const token = q.get("hub.verify_token") ?? "";
-    if (q.get("hub.mode") === "subscribe" && a.verifyToken && same(token, a.verifyToken)) return { status: 200, body: q.get("hub.challenge") ?? "" };
+    const challenge = q.get("hub.challenge") ?? "";
+    // Meta's challenge is a short token; echo nothing else, so this can't reflect markup.
+    if (q.get("hub.mode") === "subscribe" && a.verifyToken && same(token, a.verifyToken) && /^[A-Za-z0-9_-]{1,200}$/.test(challenge)) return { status: 200, body: challenge };
     return { status: 403, body: "Forbidden" };
   }
   if (req.method !== "POST") return { status: 405, body: "Method not allowed" };
@@ -118,8 +121,8 @@ export async function handleMetaWebhook(req: WebhookRequest, d: WebhookDeps): Pr
 
 /** Runs due follow-ups and queued comments; called by a scheduler with CRON_SECRET. */
 export async function handleAutomationCron(authorization: string | undefined, d: WebhookDeps): Promise<WebhookResult> {
-  const secret = d.automation.cronSecret;
-  if (!secret || !authorization || !same(authorization, `Bearer ${secret}`)) return { status: 401, body: "Unauthorized" };
+  const refused = cronRefusal(d.automation.cronSecret, authorization, "automation job");
+  if (refused) return { status: refused.status, body: JSON.stringify({ error: refused.error }) };
   const ran = await engineFor(d).runJobs(100);
   return { status: 200, body: JSON.stringify({ ran }) };
 }
