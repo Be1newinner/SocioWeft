@@ -71,11 +71,13 @@ export function tagUrl(url: string, utm: Utm): string {
     return url;
   }
   if ((u.protocol !== "https:" && u.protocol !== "http:") || hasUtm(url)) return url;
-  u.searchParams.set("utm_source", utm.source);
-  u.searchParams.set("utm_medium", utm.medium);
-  u.searchParams.set("utm_campaign", utm.campaign);
-  if (utm.content) u.searchParams.set("utm_content", utm.content);
-  return u.toString();
+  // Append to the query exactly as written: rewriting it through searchParams
+  // re-encodes every existing parameter, which breaks signed and affiliate links.
+  const tags = [["utm_source", utm.source], ["utm_medium", utm.medium], ["utm_campaign", utm.campaign], ...(utm.content ? [["utm_content", utm.content]] : [])]
+    .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
+    .join("&");
+  const query = u.search.length > 1 ? `${u.search}&${tags}` : `?${tags}`;
+  return `${u.origin}${u.pathname}${query}${u.hash}`;
 }
 
 // ---------- Reading GA4 rows back ----------

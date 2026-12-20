@@ -18,6 +18,11 @@ describe("UTM convention", () => {
     );
   });
 
+  it("keeps the existing query byte for byte, so signed and affiliate links still work", () => {
+    expect(tagUrl("https://pay.example.org/c?sig=a%2Fb&flag&q=a/b,c#top", utmFor("dm"))).toBe("https://pay.example.org/c?sig=a%2Fb&flag&q=a/b,c&utm_source=instagram&utm_medium=dm&utm_campaign=sw_dm#top");
+    expect(tagUrl("https://acme.io", utmFor("bio"))).toBe("https://acme.io/?utm_source=instagram&utm_medium=bio&utm_campaign=sw_bio");
+  });
+
   it("leaves links already tagged by hand, and anything that isn't http(s)", () => {
     expect(tagUrl("https://acme.io/?UTM_Source=newsletter", utmFor("dm"))).toBe("https://acme.io/?UTM_Source=newsletter");
     expect(hasUtm("https://acme.io/?utm_campaign=x")).toBe(true);
