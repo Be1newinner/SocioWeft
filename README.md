@@ -188,6 +188,51 @@ MCP.
    claude mcp add --transport http shipsar-external https://<app address>/mcp --header "Authorization: Bearer YOUR_TOKEN"
    ```
 
+## Post scheduler and inbox (Automation > Instagram)
+
+Two pages for each account's connected Instagram, under Automation:
+
+- **Scheduler** (`/automation/instagram/scheduler`): queue a photo, reel,
+  carousel (2–10 photos or videos) or story with a caption, date, time and
+  time zone, or publish it now. A month calendar shows what's scheduled,
+  published and failed; scheduled posts can be changed, published early or
+  cancelled until they go out. Captions are checked against Instagram's
+  limits (2,200 characters, 30 hashtags, 20 @mentions).
+- **Inbox** (`/automation/instagram/inbox`): Instagram direct messages and
+  the comments on the latest posts in one place. Answer DMs (only within 24
+  hours of the person's last message, as Instagram requires), reply to
+  comments publicly or by DM (once, within 7 days), hide comments, keep saved
+  replies (`{username}` is filled in), and give people a lead status, tags and
+  a private note; the conversation list filters by status and tag, and marks
+  what's unread since it was last opened (comments since the last visit are
+  marked new).
+
+**Media links.** Instagram downloads each photo or video itself, so the
+scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary)
+rather than uploads: the pages run no scripts, and a Vercel function takes at
+most 4.5 MB per request, too little for reels. Photos must be JPEG; videos MP4.
+
+**Publishing job.** `api/cron/publish.ts` publishes what is due. It needs
+`CRON_SECRET` (16+ characters) in the Vercel project and must be called with
+`Authorization: Bearer <CRON_SECRET>` every 5 minutes. Vercel's free plan runs
+its own crons only once a day (a more frequent one fails the deploy), so the
+GitHub Actions workflow `.github/workflows/publish-scheduled-posts.yml` calls
+it instead; give the repository the secrets `DASHBOARD_URL` and `CRON_SECRET`.
+On Vercel Pro you can use a Vercel cron instead (`"crons": [{ "path":
+"/api/cron/publish", "schedule": "*/5 * * * *" }]` in `vercel.json`). Each run
+makes a post's media container up to 20 minutes early so reels are processed
+by their time, publishes when the time comes, waits while the account is at
+Instagram's 24-hour limit (100 posts), retries Meta's passing errors three
+times, and marks a post failed with Instagram's reason otherwise.
+
+**Where it's kept.** Postgres tables `mcpx_scheduled_posts`,
+`mcpx_saved_replies`, `mcpx_inbox_contacts` and `mcpx_inbox_reads`
+(`src/automation/scheduleInboxStore.ts`), deleted with the account. Messages
+and comments themselves stay at Instagram and are read live when the inbox
+opens, so the inbox needs no webhook; `/api/meta-webhook` stays the only one,
+for the auto-reply rules. Messages go out through the
+Facebook Page linked to the Instagram account, with that Page's token.
+
 ## Tools
 
 ### Google Search Console and Analytics (connect Google)
