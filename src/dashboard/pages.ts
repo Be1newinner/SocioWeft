@@ -241,12 +241,12 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
   .sidenav,.navtoggle:checked+.shell .sidenav{display:flex;border-bottom:0;border-right:1px solid var(--line);padding:20px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0}
   .app .main{overflow-y:auto;min-height:0;scroll-padding-top:16px}
   .sidenav form.collapse{display:block}
-  .shell.mini{grid-template-columns:68px minmax(0,1fr)}
-  .shell.mini .sidenav{padding:20px 8px}
-  .shell.mini .sidenav a,.shell.mini .sidenav button.navbtn{justify-content:center;padding:10px 0}
-  .shell.mini .sidenav a span,.shell.mini .sidenav button.navbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-  .shell.mini .sidenav .group{font-size:0;padding:10px 0 4px;border-top:1px solid var(--line);margin-top:8px}
-  .shell.mini .sidenav .sub{padding-left:0}
+  .shell.nav-mini{grid-template-columns:68px minmax(0,1fr)}
+  .shell.nav-mini .sidenav{padding:20px 8px}
+  .shell.nav-mini .sidenav a,.shell.nav-mini .sidenav button.navbtn{justify-content:center;padding:10px 0}
+  .shell.nav-mini .sidenav a span,.shell.nav-mini .sidenav button.navbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .shell.nav-mini .sidenav .group{font-size:0;padding:10px 0 4px;border-top:1px solid var(--line);margin-top:8px}
+  .shell.nav-mini .sidenav .sub{padding-left:0}
   .main{padding:32px 40px 80px}
   .heroband .hero{padding:32px 36px}
 }
@@ -733,7 +733,7 @@ export function shellFrame(o: { title: string; nav: string; main: string; topRig
   return page(
     o.title,
     `<div class="app"><header class="mast topbar"><div class="mast-top"><div class="left"><label class="menu-btn" for="nav-open">${ICON_MENU}<span>Menu</span></label>${brand(o.brandHref ?? "/")}</div><div class="right">${o.topRight}</div></div></header>
-    <input type="checkbox" id="nav-open" class="navtoggle" aria-label="Show the menu"><div class="shell${mini ? " mini" : ""}"><nav class="sidenav" aria-label="Main">${o.nav}
+    <input type="checkbox" id="nav-open" class="navtoggle" aria-label="Show the menu"><div class="shell${mini ? " nav-mini" : ""}"><nav class="sidenav" aria-label="Main">${o.nav}
       <form method="post" action="/ui/sidebar" class="collapse"><input type="hidden" name="nav" value="${mini ? "full" : "min"}"><button class="navbtn" type="submit" title="${mini ? "Show labels" : "Show icons only"}">${mini ? ICON_GROW : ICON_SHRINK}<span>${mini ? "Expand" : "Collapse"}</span></button></form></nav>
     <main class="main" id="main"><div class="wrap">${o.main}${o.foot ?? ""}</div></main></div></div>`,
   );
