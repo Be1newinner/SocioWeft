@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
-import { SCHEMA } from "../external/schema.js";
 import type { Db } from "../external/store.js";
+import { ensureTables } from "../external/tables.js";
 import { BIO_SCHEMA } from "./schema.js";
 import { dayOf, KEEP_DAYS, lastDays, MAX_LINKS, THEMES, type Device, type Theme } from "./rules.js";
 
@@ -76,26 +76,15 @@ const toPage = (r: PageRow): BioPage => ({
 type LinkRow = { id: string; position: number; title: string; url: string; enabled: boolean };
 const toLink = (r: LinkRow): BioLink => ({ id: r.id, position: Number(r.position), title: r.title, url: r.url, enabled: r.enabled === true });
 
-/** Pools whose link-in-bio tables exist in this process. */
-const migrated = new WeakMap<Db, Promise<void>>();
-
 export class BioStore {
   constructor(
     private readonly db: Db,
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  /** Creates the tables once per process; the accounts table first, since the pages refer to it. */
+  /** Creates the tables once per process (after the accounts table they refer to), then runs the query. */
   private async q<R = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<R[]> {
-    let ready = migrated.get(this.db);
-    if (!ready) {
-      ready = (async () => {
-        for (const stmt of [...SCHEMA, ...BIO_SCHEMA]) await this.db.query(stmt);
-      })();
-      migrated.set(this.db, ready);
-      ready.catch(() => migrated.delete(this.db));
-    }
-    await ready;
+    await ensureTables(this.db, "linkbio", BIO_SCHEMA);
     return (await this.db.query<R>(sql, params)).rows;
   }
 

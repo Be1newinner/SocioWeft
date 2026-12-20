@@ -32,8 +32,13 @@ import { handleAutomation, trackedLink } from "./automation.js";
 import { landingPage } from "./landing.js";
 import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
 import { BioStore } from "../linkbio/store.js";
+import { handleWorkspaces, WORKSPACE_COOKIE } from "../workspaces/routes.js";
+import { cleanWorkspaceName, mayPost, WorkspaceStore, type Kind } from "../workspaces/store.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
+
+/** Individual or Agency, picked on the sign-up page, carried through Google sign-in. */
+const KIND_COOKIE = "mcpx_kind";
 
 /**
  * The external MCP's web app: anyone can sign up (Google, or email and
@@ -65,6 +70,7 @@ const NOTICES: Record<string, string> = {
   site: "Website saved.",
   saved: "Connection saved.",
   removed: "Connection removed.",
+  client: "Client added. You're working in it now: set its website and connections below.",
   google: "Google connected. Tick the Search Console properties to use and enter the GA4 property id.",
   googlesaved: "Google settings saved.",
   instagram: "Instagram connected. The tools use the account picked below.",
@@ -199,7 +205,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     let next = "/";
     try {
       const n = decodeURIComponent(cookies[NEXT_COOKIE] ?? "");
-      if (n.startsWith("/authorize?")) next = n;
+      if (n.startsWith("/authorize?") || n.startsWith("/invite?")) next = n;
     } catch {
       // a broken cookie just means home
     }
@@ -234,6 +240,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       return html(res, 429, signupPage({ ...authOpts, error: "Too many sign-ups from here. Try again in an hour." }));
     }
     const created = await store.createAccount(email, { passwordHash: await hashPassword(password), verified: false });
+    // Individual or Agency, picked on the sign-up page (src/workspaces).
+    if (created) await new WorkspaceStore(store).setProfile(created.id, { kind: f.kind === "agency" ? "agency" : "individual", agencyName: cleanWorkspaceName(f.agency ?? "") });
     try {
       if (created) await sendVerify(created);
       else {
@@ -303,9 +311,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   // Google: sign-in (anyone; a new email gets an account) and, signed in, connecting an account's Google.
-  const startGoogle = (flow: GoogleFlow) => {
+  const startGoogle = (flow: GoogleFlow, extraCookies: string[] = []) => {
     const state = randomBytes(24).toString("base64url");
-    return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": cookie(config, STATE_COOKIE, `${flow}.${state}`, 600) });
+    return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": [cookie(config, STATE_COOKIE, `${flow}.${state}`, 600), ...extraCookies] });
   };
   const stateOk = (flow: GoogleFlow | "instagram") => {
     const got = `${flow}.${query.get("state") ?? ""}`;
@@ -313,7 +321,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return got.length === want.length && want.startsWith(`${flow}.`) && timingSafeEqual(Buffer.from(got), Buffer.from(want));
   };
 
-  if (route === "login/google" && method === "GET") return googleReady ? startGoogle("signin") : redirect(res, "/login");
+  if (route === "login/google" && method === "GET") return googleReady ? startGoogle("signin", [cookie(config, KIND_COOKIE, query.get("kind") === "agency" ? "agency" : "individual", 600)]) : redirect(res, "/login");
 
   if (route === "login/google/callback" && method === "GET") {
     if (!googleReady) return redirect(res, "/login");
@@ -331,6 +339,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!a) {
       if (!(await store.underLimit(`signup:ip:${ip}`, 10, 3600))) return redirect(res, "/login?e=limit");
       a = await store.createAccount(email, { verified: true });
+      // Individual or Agency, picked on the sign-up page before going to Google.
+      const kind: Kind = cookies[KIND_COOKIE] === "agency" ? "agency" : "individual";
+      if (a) await new WorkspaceStore(store).setProfile(a.id, { kind, agencyName: null });
     } else if (!a.verified) {
       await store.markVerified(a.id); // Google confirmed the address
       a = await store.account(a.id);
@@ -389,17 +400,37 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // ---------- Signed in ----------
   const session = readSession(config.sessionSecret, cookies[SESSION_COOKIE]);
-  const account = session ? await store.account(session.accountId) : null;
-  if (!account || !account.verified || account.sessionVersion !== session!.version) {
+  const me = session ? await store.account(session.accountId) : null;
+  if (!me || !me.verified || me.sessionVersion !== session!.version) {
     if (route === "authorize" && method === "GET") {
       // Sign in first, then come back to this approval.
       const back = new URLSearchParams(query);
       back.delete("route");
       return redirect(res, "/login", { "set-cookie": [cookie(config, SESSION_COOKIE, "", 0), cookie(config, NEXT_COOKIE, encodeURIComponent(`/authorize?${back}`), 600)] });
     }
+    if (route === "invite" && method === "GET") {
+      // A workspace invite: sign in (or sign up) first, then come back to it.
+      const t = (query.get("t") ?? "").slice(0, 100);
+      return redirect(res, "/login", { "set-cookie": [cookie(config, SESSION_COOKIE, "", 0), cookie(config, NEXT_COOKIE, encodeURIComponent(`/invite?t=${encodeURIComponent(t)}`), 3600)] });
+    }
     return method === "GET" ? endSession("/login") : endSession("/login?e=state");
   }
-  const who = account.email;
+  // Workspaces (src/workspaces): `me` is who signed in; `account` is the workspace this request works on,
+  // their own unless they switched, with their email laid over it. Viewers can look but not post.
+  const workspaces = new WorkspaceStore(store);
+  const { account, role } = await workspaces.resolve(me, cookies[WORKSPACE_COOKIE]);
+  if (method === "POST" && !mayPost(role, route)) {
+    return html(res, 403, messagePage("View only", "You're a viewer in this workspace: you can see everything but not change it. Ask an owner to make you an editor.", { href: "/", label: "Go back" }));
+  }
+  const who = me.email;
+  if (
+    await handleWorkspaces({
+      route, method, query, form: f, me, account, store, workspaces, mailer, base,
+      html: (status, body) => html(res, status, body),
+      redirect: (to, id) => redirect(res, to, id === undefined ? {} : { "set-cookie": cookie(config, WORKSPACE_COOKIE, id ?? "", id ? 400 * 86_400 : 0) }),
+    })
+  )
+    return;
 
   const home = async (extra: Partial<HomeView> = {}, status = 200) => {
     const [tokens, log, connections, apps] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id)]);
@@ -583,14 +614,16 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const password = f.password ?? "";
     if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return home({ error: `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` }, 400);
     if (password !== (f.confirm ?? "")) return home({ error: "The two passwords don't match." }, 400);
-    await store.setPassword(account.id, await hashPassword(password));
-    const fresh = (await store.account(account.id))!;
+    await store.setPassword(me.id, await hashPassword(password));
+    const fresh = (await store.account(me.id))!;
     return redirect(res, done("password"), { "set-cookie": cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, fresh.id, fresh.sessionVersion), SESSION_HOURS * 3600) });
   }
 
   if (route === "account/delete" && method === "POST") {
-    if (normalEmail(f.confirm ?? "") !== account.email) return home({ error: "Type your email exactly to delete the account." }, 400);
-    await store.deleteAccount(account.id);
+    if (normalEmail(f.confirm ?? "") !== me.email) return home({ error: "Type your email exactly to delete the account." }, 400);
+    // An agency's clients go with its admin.
+    await workspaces.deleteOwnedClients(me);
+    await store.deleteAccount(me.id);
     return endSession("/login?n=deleted");
   }
 

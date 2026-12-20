@@ -1,5 +1,6 @@
 import { MARKET_NAMES } from "../dataforseo/client.js";
 import type { Account, Connections, GrantRow, LogEntry, TokenRow } from "../external/store.js";
+import type { WorkspaceBadge } from "../workspaces/store.js";
 import { LOGO_MARK } from "./brand.js";
 
 /**
@@ -182,6 +183,8 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .form-card .field{flex:none}
 .or{display:flex;align-items:center;gap:12px;color:var(--ink-soft);font-size:13px}
 .or::before,.or::after{content:"";flex:1;height:1px;background:var(--line-strong)}
+.kinds{display:grid;gap:8px}.kinds legend{margin-bottom:6px}.kinds label{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line-strong);border-radius:var(--r-md);padding:10px 12px;cursor:pointer}.kinds label:has(input:checked){border-color:var(--coral);background:color-mix(in srgb,var(--coral) 8%,var(--surface))}.kinds input{margin-top:3px}.kinds label>span{display:grid;gap:2px}
+.signup{display:grid;gap:14px}.signup:has(#k-individual:checked) .for-agency,.signup:has(#k-agency:checked) .for-individual{display:none}
 .form-card .alt{font-size:14px;color:var(--ink-soft);padding-top:16px;border-top:1px solid var(--line)}
 @media (max-width:899px){.side p{display:none}}
 @media (min-width:900px){
@@ -198,6 +201,7 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 
 /* App shell: top bar, sidebar, page (signed in) */
 .topbar .mast-top{max-width:none;padding-left:20px;padding-right:20px}
+.wsswitch{display:flex;gap:6px;align-items:center;margin-left:auto;min-width:0}.wsswitch select{width:auto;max-width:34vw;min-height:36px;padding:6px 10px;background:var(--mast-2);color:var(--mast-fg);border-color:var(--mast-line)}.wsswitch .btn{min-height:36px;padding:6px 12px}
 .shell{display:grid;grid-template-columns:minmax(0,1fr);min-height:calc(100vh - 71px)}
 .sidenav{background:var(--surface);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;gap:4px;overflow-x:auto;align-items:center}
 .sidenav a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap;min-height:40px}
@@ -297,9 +301,16 @@ export function loginPage(o: AuthPageOpts): string {
 }
 
 export function signupPage(o: AuthPageOpts): string {
-  const google = o.googleReady ? googleButton("Sign up with Google") : "";
+  // Individual or Agency: the radios belong to the email form; each Google button carries its own choice.
+  const google = o.googleReady
+    ? `<a class="btn block for-individual" href="/login/google?kind=individual">${G_LOGO}Sign up with Google as an individual</a><a class="btn block for-agency" href="/login/google?kind=agency">${G_LOGO}Sign up with Google as an agency</a>`
+    : "";
+  const kinds = `<fieldset class="kinds"><legend>I'm signing up as</legend>
+      <label><input type="radio" name="kind" value="individual" form="signup-form" id="k-individual" checked><span><strong>An individual</strong><span class="small soft">I manage my own account.</span></span></label>
+      <label><input type="radio" name="kind" value="agency" form="signup-form" id="k-agency"><span><strong>An agency</strong><span class="small soft">I manage accounts for clients, with a team. I'm the admin.</span></span></label></fieldset>`;
   const email = o.emailReady
-    ? `<form method="post" action="/signup">
+    ? `<form method="post" action="/signup" id="signup-form">
+        <div class="for-agency">${field("Agency name", `<input name="agency" maxlength="60" autocomplete="organization">`, "optional")}</div>
         ${field("Email", `<input name="email" type="email" autocomplete="email" required>`)}
         ${field("Password", `<input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password" required>`, "12 characters or more")}
         <button class="btn primary block" type="submit">Create account</button>
@@ -308,7 +319,7 @@ export function signupPage(o: AuthPageOpts): string {
   return authShell(
     "Create an account",
     `<div><h2>Create an account</h2><p class="soft" style="margin-top:6px">Free. Your account, tokens and connected services are yours alone.</p></div>
-    ${alert("error", o.setupProblem)}${alert("error", o.error)}${google}${google ? `<div class="or">or with email</div>` : ""}${email}
+    ${alert("error", o.setupProblem)}${alert("error", o.error)}<div class="signup">${kinds}${google}${google ? `<div class="or">or with email</div>` : ""}${email}</div>
     <p class="alt">Already have one? <a href="/login">Sign in</a>.</p>`,
   );
 }
@@ -655,27 +666,42 @@ export function homePage(v: HomeView): string {
 }
 
 export type HomeTab = "dashboard" | "mcp" | "settings";
-export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "link-in-bio";
+export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
 
 const NAV_ICON: Record<NavItem, string> = {
   dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   mcp: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2v4M12 2v4M4 6h10v3a5 5 0 0 1-10 0zM9 14v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   settings: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "link-in-bio": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M7.5 10.5a3 3 0 0 0 4.2 0l2.6-2.6a3 3 0 0 0-4.2-4.2L8.9 4.9M10.5 7.5a3 3 0 0 0-4.2 0L3.7 10.1a3 3 0 0 0 4.2 4.2l1.2-1.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  workspaces: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="10" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13 10v6M10 13h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  ranks: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 15h14M4 12l3.5-4 3 2.5L15 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  business: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7.5L4.5 3h9L15 7.5M3 7.5v8h12v-8M3 7.5h12M7.5 15.5v-4h3v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  "client-reports": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 2h6l3 3v11h-9zM10.5 2v3h3M7 9.5h4.5M7 12.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
   "automation-instagram": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="5" r="1" fill="currentColor"/></svg>`,
   "automation-scheduler": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 7.5h14M6 2v3M12 2v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "automation-inbox": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 10.5l2-7h10l2 7v4.5H2zM2 10.5h4l1 2h4l1-2h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
 };
 
 /** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram) and the page. */
+/** The top bar's workspace picker: a plain form, so it works without scripts. Shown once there's more than one workspace. */
+function workspaceSwitcher(w: WorkspaceBadge | undefined): string {
+  if (!w || w.all.length < 2) return "";
+  return `<form method="post" action="/workspaces/switch" class="wsswitch"><label class="sr" for="ws-pick">Workspace</label><select id="ws-pick" name="id">${w.all
+    .map((x) => `<option value="${esc(x.id)}"${x.id === w.current.id ? " selected" : ""}>${esc(x.name)}</option>`)
+    .join("")}</select><button class="btn" type="submit">Switch</button></form>`;
+}
+
 export function appShell(o: { account: Account; active: NavItem; title: string; main: string }): string {
+  // The workspace in use, when the dashboard passed one (src/workspaces): individuals see no agency items.
+  const ws = (o.account as Account & { workspace?: WorkspaceBadge }).workspace;
   const item = (id: NavItem, href: string, label: string, cls = "") =>
     `<a href="${href}"${cls ? ` class="${cls}"` : ""}${o.active === id ? ` aria-current="page"` : ""}>${NAV_ICON[id]}<span>${label}</span></a>`;
   return page(
     o.title,
     `<header class="mast topbar"><div class="mast-top">${brand()}
-      <form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
-    <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${item("link-in-bio", "/links", "Link-in-bio")}
+      ${workspaceSwitcher(ws)}<form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
+    <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${ws?.kind === "agency" ? item("workspaces", "/agency", "Clients & team") : ws?.onTeam ? item("workspaces", "/agency", "Your clients") : ""}
+      <span class="group" id="nav-growth">Growth</span>${item("link-in-bio", "/links", "Link-in-bio", "sub")}${item("ranks", "/ranks", "Rank tracker", "sub")}${item("business", "/business", "Business Profile", "sub")}${item("client-reports", "/reports/client", "Client reports", "sub")}
       <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}</nav>
     <main class="main"><div class="wrap">${o.main}
       <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
