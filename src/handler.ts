@@ -36,7 +36,7 @@ function baseOf(config: DashboardConfig, req: IncomingMessage): string {
 
 /** 401 with the pointer MCP clients follow to sign in with OAuth (RFC 9728). */
 const unauthorized = (base: string, error?: string) => ({
-  "www-authenticate": `Bearer realm="shipsar-external-mcp", resource_metadata="${resourceMetadataUrl(base)}"${error ? `, error="${error}"` : ""}`,
+  "www-authenticate": `Bearer realm="socioweft-mcp", resource_metadata="${resourceMetadataUrl(base)}"${error ? `, error="${error}"` : ""}`,
 });
 
 function json(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {

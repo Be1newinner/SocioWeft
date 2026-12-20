@@ -46,7 +46,7 @@ export async function handleInsights(c: InsightsRouteCtx): Promise<boolean> {
   if (c.route === "reports") {
     const r = readRange(c.query, c.store.parts().now(), 28);
     const data = await collectInsights(deps(c), r, true, await wantsFresh(c));
-    c.html(200, appShell({ account: c.account, active: "reports", title: "Reports · Shipsar external MCP", main: `<style>${INSIGHTS_STYLE}</style>${reportsPage(data, r)}` }));
+    c.html(200, appShell({ account: c.account, active: "reports", title: "Reports · SocioWeft", main: `<style>${INSIGHTS_STYLE}</style>${reportsPage(data, r)}` }));
     return true;
   }
   if (c.route === "reports/export.csv") {

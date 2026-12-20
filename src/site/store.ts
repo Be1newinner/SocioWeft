@@ -156,10 +156,10 @@ export interface SiteSettings {
 }
 
 export const DEFAULT_SETTINGS: SiteSettings = {
-  siteName: "Shipsar",
+  siteName: "SocioWeft",
   tagline: "Grow your search and Instagram from one place, and ask Claude about any of it.",
   announcement: "",
-  pricingNote: "Shipsar is free while we're in early access. Paid plans will come later, and we'll say so here first.",
+  pricingNote: "SocioWeft is free while we're in early access. Paid plans will come later, and we'll say so here first.",
   twitter: "",
   linkedin: "",
   instagram: "",
@@ -441,14 +441,14 @@ export class SiteStore {
       await this.q(`INSERT INTO mcpx_site_account_flags (account_id, disabled_at, disabled_by, reason) VALUES ($1, $2, $3, $4)`, [id, this.at(), id === accountId ? by : `${CLIENT_OF}${accountId}`, reason]);
       await this.q(`UPDATE mcpx_accounts SET enabled = false, session_version = session_version + 1 WHERE id = $1`, [id]);
     }
-    await this.ext.log(accountId, { who: "Shipsar admin", tool: null, resource: "account", target: "disabled", outcome: "applied", ...(clients.length ? { params: { clients_disabled: clients.length } } : {}) });
+    await this.ext.log(accountId, { who: "SocioWeft admin", tool: null, resource: "account", target: "disabled", outcome: "applied", ...(clients.length ? { params: { clients_disabled: clients.length } } : {}) });
   }
 
   async enableAccount(accountId: string): Promise<void> {
     // Clients disabled along with this agency come back with it (their owner turns MCP access back on).
     await this.q(`DELETE FROM mcpx_site_account_flags WHERE disabled_by = $1`, [`${CLIENT_OF}${accountId}`]);
     await this.q(`DELETE FROM mcpx_site_account_flags WHERE account_id = $1`, [accountId]);
-    await this.ext.log(accountId, { who: "Shipsar admin", tool: null, resource: "account", target: "enabled again", outcome: "applied" });
+    await this.ext.log(accountId, { who: "SocioWeft admin", tool: null, resource: "account", target: "enabled again", outcome: "applied" });
   }
 
   async accounts(o: { q?: string; limit?: number; offset?: number } = {}): Promise<{ rows: AccountRowView[]; total: number }> {

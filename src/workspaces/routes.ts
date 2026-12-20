@@ -155,8 +155,8 @@ export async function handleWorkspaces(d: WorkspaceRouteDeps): Promise<boolean> 
     try {
       await d.mailer.send(
         email,
-        `${agencyName} invited you to their team on Shipsar MCP`,
-        `${me.email} invited you to join ${agencyName}'s team on Shipsar MCP. You'll see the clients they assign to you.\n\nAccept the invite (sign in or sign up with this email address first):\n\n${link}\n\nThe link works once, for 7 days. If you weren't expecting this, ignore this email.`,
+        `${agencyName} invited you to their team on SocioWeft`,
+        `${me.email} invited you to join ${agencyName}'s team on SocioWeft. You'll see the clients they assign to you.\n\nAccept the invite (sign in or sign up with this email address first):\n\n${link}\n\nThe link works once, for 7 days. If you weren't expecting this, ignore this email.`,
         { replyTo: me.email },
       );
     } catch (e) {

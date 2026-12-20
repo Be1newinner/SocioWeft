@@ -67,7 +67,7 @@ function shell(o: LegalOpts, path: string, title: string, description: string, b
   const nav = LEGAL_LINKS.map((l) => `<a${l.href === "/contact" ? "" : ' class="opt"'} href="${l.href}"${l.href === path ? ' aria-current="page"' : ""}>${l.label}</a>`).join("");
   const foot = `<footer class="doc-foot"><div class="wrap"><nav aria-label="Footer"><a href="/about">About</a>${LEGAL_LINKS.map((l) => `<a href="${l.href}">${l.label}</a>`).join("")}<a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a></nav><span>© ${new Date().getFullYear()} ${esc(o.legalName)}</span></div></footer>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${esc(title)} · Shipsar MCP</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${esc(o.origin)}${path}">
+<title>${esc(title)} · SocioWeft</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${esc(o.origin)}${path}">
 <meta name="color-scheme" content="light dark"><meta name="theme-color" content="#14213d"><link rel="icon" href="${LOGO_MARK}">
 <style>${STYLE}${DOC_STYLE}</style></head><body><header class="doc-top"><div class="wrap">${brand("/about")}<nav aria-label="Pages">${nav}</nav></div></header>
 <main class="doc">${body}</main>${foot}</body></html>`;
@@ -81,9 +81,9 @@ export function privacyPage(o: LegalOpts): string {
     o,
     "/privacy",
     "Privacy policy",
-    "What Shipsar MCP stores, why, who it shares data with, and how to delete it.",
+    "What SocioWeft stores, why, who it shares data with, and how to delete it.",
     `<h1>Privacy policy</h1><p class="updated">Last updated ${LEGAL_UPDATED}</p>
-<p>Shipsar MCP (the "service", at ${esc(o.origin)}) is run by ${who(o)} ("we"). It lets you connect your own Google, Bing, Microsoft Clarity, DataForSEO, PageSpeed and Instagram / Meta accounts and use them from Claude or another MCP client. This policy says what we keep, why, and what you can do about it. Questions: ${mail(o)} or the <a href="/contact">contact form</a>.</p>
+<p>SocioWeft (the "service", at ${esc(o.origin)}) is run by ${who(o)} ("we"). It lets you connect your own Google, Bing, Microsoft Clarity, DataForSEO, PageSpeed and Instagram / Meta accounts and use them from Claude or another MCP client. This policy says what we keep, why, and what you can do about it. Questions: ${mail(o)} or the <a href="/contact">contact form</a>.</p>
 
 <h2>What we store</h2>
 <ul>
@@ -99,7 +99,7 @@ export function privacyPage(o: LegalOpts): string {
 <h2>Data from your connected services</h2>
 <p>When you or your AI client calls a tool, we fetch the answer from the service you connected (for example your Search Console clicks, your GA4 report, your Instagram comments or Direct messages, or your Meta ad results) and pass it straight back to that client. We don't keep these answers, sell them, use them for advertising, or use them to train models. Your AI client (for example Claude, under your own account with its provider) receives what the tools return, under that provider's terms.</p>
 <p>Tools that change something (publishing to Instagram, replying to or hiding comments, sending a Direct message, submitting URLs to search engines, creating or turning on Meta ads) run only when the request says so, and default to a dry run that changes nothing.</p>
-<p><b>Google:</b> Shipsar MCP's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. We ask only for read-only access to Search Console and Analytics, and refuse broader access.</p>
+<p><b>Google:</b> SocioWeft's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. We ask only for read-only access to Search Console and Analytics, and refuse broader access.</p>
 <p><b>Meta (Instagram and Facebook):</b> we use the permissions you grant when you connect (your Instagram professional account's profile, media, insights, comments, messages and publishing, and your ad accounts) only to run the tools you call, and we follow the Meta Platform Terms.</p>
 
 <h2>Who else handles data</h2>
@@ -135,12 +135,12 @@ export function termsPage(o: LegalOpts): string {
     o,
     "/terms",
     "Terms of service",
-    "The terms for using Shipsar MCP.",
+    "The terms for using SocioWeft.",
     `<h1>Terms of service</h1><p class="updated">Last updated ${LEGAL_UPDATED}</p>
-<p>These terms are between you and ${who(o)} ("we") for Shipsar MCP at ${esc(o.origin)} (the "service"). By creating an account or using the service you agree to them. If you use it for a company, you agree for that company.</p>
+<p>These terms are between you and ${who(o)} ("we") for SocioWeft at ${esc(o.origin)} (the "service"). By creating an account or using the service you agree to them. If you use it for a company, you agree for that company.</p>
 
 <h2>The service</h2>
-<p>Shipsar MCP connects accounts you own or manage (Google Search Console and Analytics, Bing Webmaster Tools, Microsoft Clarity, DataForSEO, PageSpeed, Instagram and Meta Ads) to Claude or another MCP client, through tools that read data and, when you ask, act for you. Features may change as these services change their APIs.</p>
+<p>SocioWeft connects accounts you own or manage (Google Search Console and Analytics, Bing Webmaster Tools, Microsoft Clarity, DataForSEO, PageSpeed, Instagram and Meta Ads) to Claude or another MCP client, through tools that read data and, when you ask, act for you. Features may change as these services change their APIs.</p>
 
 <h2>Your account and tokens</h2>
 <ul>
@@ -187,7 +187,7 @@ export function dataDeletionPage(o: LegalOpts): string {
     o,
     "/data-deletion",
     "Delete your data",
-    "How to delete your Shipsar MCP account and the data from Instagram, Facebook and Google connections.",
+    "How to delete your SocioWeft account and the data from Instagram, Facebook and Google connections.",
     `<h1>Delete your data</h1><p class="updated">Last updated ${LEGAL_UPDATED}</p>
 <p>You can delete your data yourself at any time. Each step takes effect at once.</p>
 
@@ -201,13 +201,13 @@ export function dataDeletionPage(o: LegalOpts): string {
 <h2>Remove only Instagram and Meta data</h2>
 <ol>
 <li>On the settings page, open <b>Connections &gt; Instagram</b> and press <b>Remove</b>. This deletes the stored Meta access token and Instagram account details.</li>
-<li>To stop the app's access on Meta's side too: in Facebook go to <b>Settings &amp; privacy &gt; Settings &gt; Business integrations</b> (or Apps and websites), find Shipsar MCP and press <b>Remove</b>.</li>
+<li>To stop the app's access on Meta's side too: in Facebook go to <b>Settings &amp; privacy &gt; Settings &gt; Business integrations</b> (or Apps and websites), find SocioWeft and press <b>Remove</b>.</li>
 </ol>
 
 <h2>Remove only Google data</h2>
 <ol>
 <li>On the settings page, open <b>Connections &gt; Google</b> and press <b>Remove</b>.</li>
-<li>To stop the app's access on Google's side too, remove Shipsar MCP at <a href="https://myaccount.google.com/connections" rel="noopener">myaccount.google.com/connections</a>.</li>
+<li>To stop the app's access on Google's side too, remove SocioWeft at <a href="https://myaccount.google.com/connections" rel="noopener">myaccount.google.com/connections</a>.</li>
 </ol>
 
 <h2>Can't sign in?</h2>
@@ -231,7 +231,7 @@ export function contactPage(o: LegalOpts, v: ContactView): string {
   const val = v.values ?? {};
   const err = v.error ? `<div class="alert error" role="alert"><span>${esc(v.error)}</span></div>` : "";
   const body = v.sent
-    ? `<div class="alert ok" role="status"><span>Thanks, your message was sent. We'll reply by email, usually within two working days.</span></div><p><a href="/about">Back to Shipsar MCP</a></p>`
+    ? `<div class="alert ok" role="status"><span>Thanks, your message was sent. We'll reply by email, usually within two working days.</span></div><p><a href="/about">Back to SocioWeft</a></p>`
     : `${err}${v.canSend ? "" : `<div class="alert error" role="alert"><span>The form can't send messages right now. Please email ${esc(o.contactEmail)} instead.</span></div>`}
 <form class="card" method="post" action="/contact">
   <label class="field">Your question or message<textarea name="message" required minlength="10" maxlength="5000">${esc(val.message)}</textarea></label>
@@ -247,7 +247,7 @@ export function contactPage(o: LegalOpts, v: ContactView): string {
     o,
     "/contact",
     "Contact the developer",
-    "Questions, problems or ideas about Shipsar MCP: send a message and we'll reply by email.",
+    "Questions, problems or ideas about SocioWeft: send a message and we'll reply by email.",
     `<h1>Contact the developer</h1><p class="updated">Questions, a problem, a data request or an integration idea: write to us and we'll reply by email. You can also email ${mail(o)}.</p>${body}`,
   );
 }

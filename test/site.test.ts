@@ -174,7 +174,7 @@ describe("public site and admin panel", () => {
     const llms = await get("/llms.txt");
     expect(llms.headers.get("content-type")).toContain("text/plain");
     const body = await llms.text();
-    expect(body.startsWith("# Shipsar\n\n> ")).toBe(true);
+    expect(body.startsWith("# SocioWeft\n\n> ")).toBe(true);
     expect(body).toContain(`(${origin}/docs/mcp)`);
     expect(body).toContain("## MCP tool groups");
   });

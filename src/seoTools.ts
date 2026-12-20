@@ -33,7 +33,7 @@ export interface SeoDeps {
 /** Settings from the environment and the real network. */
 export const defaultSeoDeps = (): SeoDeps => ({ config: readSeoConfig(), http: defaultHttp() });
 
-/** Read only, data from outside Shipsar. */
+/** Read only, data from outside SocioWeft. */
 const OUTSIDE_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 /** Sends to an outside service; it changes nothing on the site and can be repeated. */
 const OUTSIDE_SEND = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;

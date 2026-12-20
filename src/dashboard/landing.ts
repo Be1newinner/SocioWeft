@@ -3,7 +3,7 @@ import { LEGAL_LINKS } from "./legal.js";
 import { brand, esc, STYLE } from "./pages.js";
 
 /**
- * The public landing page (/ when signed out, and /about): what Shipsar MCP
+ * The public landing page (/ when signed out, and /about): what SocioWeft
  * does, every service and tool it gives Claude, how it keeps accounts safe,
  * the free Claude skills (github.com/shipsar/claude_skills), and who
  * it is for. Same rules as the app's pages: no scripts, inline CSS, system
@@ -344,7 +344,7 @@ export interface LandingOpts {
 }
 
 export function landingPage(o: LandingOpts): string {
-  const title = "Shipsar MCP: search, analytics and Instagram tools for Claude";
+  const title = "SocioWeft: search, analytics and Instagram tools for Claude";
   const description = `Connect Google Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed, Instagram and Meta Ads to Claude: ${TOOL_COUNT} tools on your own accounts, plus ${SKILL_COUNT} free Claude skills on GitHub.`;
   const start = o.signedIn ? `<a class="btn primary" href="/">Open your dashboard</a>` : `<a class="btn primary" href="/signup">Create a free account ${ARROW}</a>`;
 
@@ -355,12 +355,12 @@ export function landingPage(o: LandingOpts): string {
   const hero = `<section class="l-hero"><div class="wrap"><div>
       <span class="eyebrow"><span class="lamp on" aria-hidden="true"></span>An MCP server and free skills for Claude</span>
       <h1>Your marketing data, <em>inside Claude.</em></h1>
-      <p class="lead">Shipsar MCP connects Claude to your own Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed and Instagram. Ask in plain words. Claude reads the numbers, and anything that would change something waits for your yes.</p>
+      <p class="lead">SocioWeft connects Claude to your own Search Console, Analytics, Bing, Clarity, DataForSEO, PageSpeed and Instagram. Ask in plain words. Claude reads the numbers, and anything that would change something waits for your yes.</p>
       <div class="ctas">${start}<a class="btn ghost" href="${SKILLS_REPO}" rel="noopener">${GITHUB}Claude skills on GitHub</a></div>
       <p class="fine">Free to sign up. Works with Claude, Claude Code and any MCP client.</p>
     </div>
     <figure class="chat" style="margin:0" aria-label="An example conversation in Claude">
-      <div class="chat-head"><span><i></i><i></i><i></i></span>Claude, with Shipsar MCP</div>
+      <div class="chat-head"><span><i></i><i></i><i></i></span>Claude, with SocioWeft</div>
       <p class="bubble me">How did Instagram and Google do for us last month? Draft a reply to the top new comment.</p>
       <div class="bubble ai">
         <div class="calls"><span class="call"><b style="background:#d6249f"></b>ig_account_insights</span><span class="call"><b style="background:#f7931e"></b>gsc_search_analytics</span><span class="call"><b style="background:#e92d6c"></b>ga_run_report</span></div>
@@ -424,15 +424,15 @@ claude plugin install web-skills@shipsar-skills</pre><small>Or copy a skill fold
     <div class="who-grid">
       <div class="who-card"><span class="n">Companies</span><h3>Your numbers, one question away</h3><p>Marketing, founders and developers ask Claude instead of opening five dashboards.</p><ul><li>A token per person or tool</li><li>Activity log for every call</li><li>Off switch for the whole account</li></ul></div>
       <div class="who-card"><span class="n">Agencies</span><h3>One account per client</h3><p>Keep each client's Google, Instagram and keys apart, with their own log and tokens.</p><ul><li>No keys shared between clients</li><li>Paid DataForSEO calls bill the client's balance</li><li>Dry runs before anything public</li></ul></div>
-      <div class="who-card"><span class="n">Integration partners</span><h3>Build on an open standard</h3><p>Shipsar MCP speaks the Model Context Protocol over HTTP, so it works with any MCP client. Want your service connected, or our skills in your product?</p><ul><li>Streamable HTTP, stateless, bearer tokens</li><li>Skills are plain folders anyone can install</li><li><a href="${CONTACT}">Talk to us about an integration</a></li></ul></div>
+      <div class="who-card"><span class="n">Integration partners</span><h3>Build on an open standard</h3><p>SocioWeft speaks the Model Context Protocol over HTTP, so it works with any MCP client. Want your service connected, or our skills in your product?</p><ul><li>Streamable HTTP, stateless, bearer tokens</li><li>Skills are plain folders anyone can install</li><li><a href="${CONTACT}">Talk to us about an integration</a></li></ul></div>
     </div>
     <div class="closer"><h2>Give Claude your data, not your passwords.</h2><p>Sign up free, connect what you use, and ask your first question in minutes.</p>
-      <div class="ctas">${start}<a class="btn" href="${CONTACT}">Talk to Shipsar</a></div></div>
+      <div class="ctas">${start}<a class="btn" href="${CONTACT}">Talk to us</a></div></div>
   </div></section>`;
 
   const foot = `<footer class="l-foot"><div class="wrap">${brand("/about")}<nav aria-label="Footer">
-    <a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a><a href="#tools">Tools</a><a href="${SKILLS_REPO}" rel="noopener">Skills on GitHub</a>${LEGAL_LINKS.map((l) => `<a href="${l.href}">${l.label}</a>`).join("")}<a href="https://www.shipsar.com" rel="noopener">shipsar.com</a></nav>
-    <span>© ${new Date().getFullYear()} Shipsar</span></div></footer>`;
+    <a href="${o.signedIn ? "/" : "/login"}">${o.signedIn ? "Dashboard" : "Sign in"}</a><a href="#tools">Tools</a><a href="${SKILLS_REPO}" rel="noopener">Skills on GitHub</a>${LEGAL_LINKS.map((l) => `<a href="${l.href}">${l.label}</a>`).join("")}</nav>
+    <span>© ${new Date().getFullYear()} SocioWeft</span></div></footer>`;
 
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><meta name="description" content="${esc(description)}"><link rel="canonical" href="${esc(o.origin)}/about">

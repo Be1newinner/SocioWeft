@@ -237,7 +237,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   const sendVerify = async (a: Account) => {
     const t = await store.makeOnce("verify", a.id, VERIFY_SECONDS);
-    await mailer!.send(a.email, "Confirm your email for Shipsar external MCP", `Confirm your email to start using your account:\n\n${base}/verify?t=${t}\n\nThe link works once, for 24 hours. If you didn't sign up, ignore this email.`);
+    await mailer!.send(a.email, "Confirm your email for SocioWeft", `Confirm your email to start using your account:\n\n${base}/verify?t=${t}\n\nThe link works once, for 24 hours. If you didn't sign up, ignore this email.`);
   };
 
   // OAuth endpoints for machines (discovery, registration, tokens): called from other origins, so before the form check.
@@ -269,7 +269,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
         const id = await store.accountIdByEmail(email);
         const existing = id ? await store.account(id) : null;
         if (existing && !existing.verified) await sendVerify(existing);
-        else if (existing) await mailer!.send(email, "Someone tried to sign up with your email", `Someone tried to create a Shipsar external MCP account with this email, which already has one. Sign in at ${base}/login, or reset your password at ${base}/forgot.\n\nIf it wasn't you, nothing has changed.`);
+        else if (existing) await mailer!.send(email, "Someone tried to sign up with your email", `Someone tried to create a SocioWeft account with this email, which already has one. Sign in at ${base}/login, or reset your password at ${base}/forgot.\n\nIf it wasn't you, nothing has changed.`);
       }
     } catch (e) {
       console.error("Could not send the sign-up email:", e);
@@ -310,7 +310,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       if (id) {
         const t = await store.makeOnce("reset", id, RESET_SECONDS);
         await mailer
-          .send(email, "Reset your Shipsar external MCP password", `Set a new password:\n\n${base}/reset?t=${t}\n\nThe link works once, for 1 hour. If you didn't ask, ignore this email; your password stays the same.`)
+          .send(email, "Reset your SocioWeft password", `Set a new password:\n\n${base}/reset?t=${t}\n\nThe link works once, for 1 hour. If you didn't ask, ignore this email; your password stays the same.`)
           .catch((e) => console.error("Could not send the reset email:", e));
       }
     }
@@ -389,7 +389,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // Link buttons in automation DMs: count the click, then go to the rule's link.
   if (route.startsWith("r/") && method === "GET") {
     const to = await trackedLink(store, route).catch(() => null);
-    return to ? redirect(res, to, { "referrer-policy": "no-referrer" }) : html(res, 404, messagePage("Link not found", "This link doesn't exist or was removed.", { href: "/about", label: "About Shipsar MCP" }));
+    return to ? redirect(res, to, { "referrer-policy": "no-referrer" }) : html(res, 404, messagePage("Link not found", "This link doesn't exist or was removed.", { href: "/about", label: "About SocioWeft" }));
   }
 
   // ---------- Signed in ----------

@@ -295,7 +295,7 @@ export function registerDataForSeoMoreTools(server: McpServer, api: ExternalGate
       title: "Google Business Profile",
       description:
         PAID +
-        "A business's Google Business Profile (yours or a competitor's) by name and place (e.g. 'Shipsar Developers Delhi') or cid: category, address, phone, website, rating and review count, " +
+        "A business's Google Business Profile (yours or a competitor's) by name and place (e.g. 'Acme Bakery Delhi') or cid: category, address, phone, website, rating and review count, " +
         "rating distribution, opening hours, attributes and whether it is claimed. About $0.005 per call.",
       inputSchema: { query: z.string().trim().min(2).max(200).describe("Business name and town, or cid:1234…"), market },
       annotations: OUTSIDE_READ,

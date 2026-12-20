@@ -59,7 +59,7 @@ li.none{color:var(--soft)}
 footer{margin-top:24px;font-size:12px;color:var(--soft)}footer a{color:inherit}
 @media (prefers-reduced-motion:reduce){li a{transition:none}}
 </style></head><body><main>${avatar}<h1>${esc(p.title)}</h1><p class="handle">@${esc(p.handle)}</p>${p.bio ? `<p class="bio">${esc(p.bio)}</p>` : ""}
-<ul>${items}</ul><footer><a href="/about">Made with Shipsar MCP</a> · <a href="/privacy">Privacy</a></footer></main></body></html>`;
+<ul>${items}</ul><footer><a href="/about">Made with SocioWeft</a> · <a href="/privacy">Privacy</a></footer></main></body></html>`;
 }
 
 export function bioNotFoundPage(): string {

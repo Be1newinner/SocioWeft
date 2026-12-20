@@ -59,7 +59,7 @@ const INSTRUCTIONS =
 
 /** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram and Meta Ads. */
 export function buildServer(deps: Deps): McpServer {
-  const server = new McpServer({ name: "shipsar-external", version: "0.5.0" }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "socioweft", version: "0.5.0" }, { instructions: INSTRUCTIONS });
 
   // Every call runs with its tool name in scope, so the activity log can name it.
   const register = server.registerTool.bind(server) as (...a: unknown[]) => unknown;
