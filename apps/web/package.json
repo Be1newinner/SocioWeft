@@ -1,0 +1,33 @@
+{
+  "name": "@socioweft/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SocioWeft's main app: the public site, sign-up and the dashboard, the MCP server with OAuth, Meta's webhook and the scheduled jobs. Its own Vercel project with Root Directory apps/web.",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "tsx --env-file=.env local.ts",
+    "start": "tsx --env-file=.env local.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
+    "qstash:setup": "tsx --env-file=.env scripts/qstash-setup.ts"
+  },
+  "dependencies": {
+    "@socioweft/core": "workspace:*",
+    "@upstash/qstash": "^2.13.0",
+    "@vercel/functions": "^3.13.0",
+    "pg": "^8.23.1",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "@vercel/node": "^5.10.2",
+    "pg-mem": "^3.0.14",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

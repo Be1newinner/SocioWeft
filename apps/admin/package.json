@@ -1,0 +1,27 @@
+{
+  "name": "@socioweft/admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SocioWeft's admin app for the owners (OWNER_EMAILS): how many users there are and what they use, job health, contact messages, the blog, pages, users and site settings. Its own Vercel project with Root Directory apps/admin, on its own domain.",
+  "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "dev": "tsx --env-file=.env local.ts",
+    "start": "tsx --env-file=.env local.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@socioweft/core": "workspace:*",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "@vercel/node": "^5.10.2",
+    "pg-mem": "^3.0.14",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.7"
+  }
+}

@@ -1,40 +1,23 @@
 {
-  "name": "socioweft",
+  "name": "socioweft-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "SocioWeft: a sign-up web app where each account connects its own Search Console, GA4, Bing, Clarity, DataForSEO and PageSpeed, and uses them in Claude through its own MCP tokens. Separate from the admin panel.",
+  "description": "SocioWeft in two apps: apps/web (the public site, the dashboard, the MCP server, webhooks and jobs) and apps/admin (the owner's admin panel), sharing packages/core. Each app is its own Vercel project.",
   "type": "module",
   "engines": {
     "node": "22.x"
   },
   "scripts": {
-    "dev": "tsx --env-file=.env src/local.ts",
-    "start": "tsx --env-file=.env src/local.ts",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
-    "qstash:setup": "tsx --env-file=.env scripts/qstash-setup.ts"
-  },
-  "dependencies": {
-    "@anthropic-ai/sdk": "^1.23.0",
-    "@modelcontextprotocol/sdk": "1.32.2",
-    "@upstash/qstash": "^2.13.0",
-    "@upstash/ratelimit": "^2.2.4",
-    "@upstash/redis": "^1.41.1",
-    "@vercel/functions": "^3.13.0",
-    "aws4fetch": "^1.0.20",
-    "nodemailer": "^7.0.13",
-    "pg": "^8.23.1",
-    "tsx": "^4.23.16",
-    "zod": "^4.6.7"
+    "dev": "pnpm --filter @socioweft/web dev",
+    "dev:admin": "pnpm --filter @socioweft/admin dev",
+    "typecheck": "pnpm -r typecheck && tsc --noEmit -p .",
+    "test": "pnpm -r test",
+    "db:migrate": "pnpm --filter @socioweft/web db:migrate",
+    "qstash:setup": "pnpm --filter @socioweft/web qstash:setup"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",
-    "@types/nodemailer": "^8.0.2",
-    "@types/pg": "^8.23.1",
     "@vercel/node": "^5.10.2",
-    "pg-mem": "^3.0.14",
-    "typescript": "^5.9.3",
-    "vitest": "^3.2.7"
+    "typescript": "^5.9.3"
   }
 }

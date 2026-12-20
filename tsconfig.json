@@ -7,8 +7,12 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,
-    "outDir": "dist",
-    "types": ["node"]
+    "noEmit": true,
+    "types": [
+      "node"
+    ]
   },
-  "include": ["src", "api", "test"]
+  "include": [
+    "api"
+  ]
 }

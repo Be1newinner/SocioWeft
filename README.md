@@ -5,13 +5,14 @@ connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
 uses 107 tools from Claude on its own data. Visitors who aren't signed in see the public site (see
-[Public site and admin panel](#public-site-and-admin-panel)), and the owner
-manages it from an admin panel at `/admin`. Anyone
+[Public site and admin panel](#public-site-and-admin-panel)), and the owners
+manage it, and see how many people use SocioWeft, from a separate admin app
+on its own domain. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
 instructions URL for Meta's app settings) and `/contact`, a form that emails
-the developer (`src/dashboard/legal.ts`).
+the developer (`packages/core/src/dashboard/legal.ts`).
 
-It is completely separate from Shipsar's main admin panel (admin.shipsar.com; not the `/admin` above): its own Vercel project, its
+It is completely separate from Shipsar's main admin panel (admin.shipsar.com; not SocioWeft's own admin app): its own Vercel projects, its
 own Postgres database (not the admin panel's `crm_public`), its own Upstash
 Redis for short-lived things, its own accounts and tokens. The **admin MCP** (Shipsar's
 own blog posts, services, area pages, FAQs, projects, purge cache) runs inside
@@ -19,11 +20,31 @@ the admin panel at `https://admin.shipsar.com/mcp` (see
 `admin-panel/app/mcp/route.ts`), with tokens from the admin panel's Settings →
 MCP.
 
+## Two apps in one repo
+
+The repo is a pnpm workspace with two apps, each its own Vercel project, and
+the code they share:
+
+| Folder | What | Vercel project |
+|---|---|---|
+| `apps/web` | The main app: public site, sign-up and the dashboard, the MCP server and its OAuth, Meta's webhook, the scheduled jobs (`apps/web/api/`, `apps/web/vercel.json`, `apps/web/.env.sample`) | Root Directory `apps/web`, the app's domain (`DASHBOARD_URL`) |
+| `apps/admin` | The admin app for the owners (`OWNER_EMAILS`): how many users there are and what they use, job health, messages, the blog, pages, users, site settings, admin log (`apps/admin/api/admin.ts`, `apps/admin/vercel.json`, `apps/admin/.env.sample`) | Root Directory `apps/admin`, its own domain (`ADMIN_APP_URL`), e.g. `admin.socioweft.com` |
+| `packages/core` | Everything both use: database stores, sign-in, the MCP tools and service clients, the public site and dashboard pages, and most tests | none (imported by both apps through relative paths, no build step) |
+
+Both apps read the same Postgres database and Redis. The admin app never
+reads or saves an account's connections, so it gets no `ENCRYPTION_KEY`, no
+service keys and no SMTP. From the repo root: `pnpm install`, `pnpm dev` (main
+app), `pnpm dev:admin` (admin app), `pnpm typecheck`, `pnpm test`.
+
+A root `vercel.json` and `api/` folder only forward to `apps/web`, so a Vercel
+project whose Root Directory is still the repo root keeps working. Delete both
+once the main app's project uses Root Directory `apps/web`.
+
 ## Where data lives
 
 | Store | Holds |
 |---|---|
-| **Postgres**, its own database `mcp_external` (`EXTERNAL_DATABASE_URL`) | Accounts, connector tokens (hashed), each account's switch, connections (encrypted) and activity log. Tables `mcpx_*` (`src/external/schema.ts`), created by the app on first use or by `pnpm db:migrate`. |
+| **Postgres**, its own database `mcp_external` (`EXTERNAL_DATABASE_URL`) | Accounts, connector tokens (hashed), each account's switch, connections (encrypted) and activity log. Tables `mcpx_*` (`packages/core/src/external/schema.ts`), created by the app on first use or by `pnpm db:migrate`. |
 | **Redis**, its own Upstash database (`EXTERNAL_REDIS_REST_*`) | Only what expires by itself: rate-limit counters and one-time email links (confirm email 24 h, password reset 1 h). |
 
 ## How it works
@@ -51,7 +72,7 @@ MCP.
   at `/token` (PKCE S256 only). Access tokens last an hour, go only in the
   `Authorization` header and only work for this server's `/mcp`; refresh tokens
   last 90 days and rotate on every use, and a reused one revokes the app.
-  Only hashes are stored (`src/oauth/server.ts`, tables `mcpx_oauth_*`). Each
+  Only hashes are stored (`packages/core/src/oauth/server.ts`, tables `mcpx_oauth_*`). Each
   approval is listed under Connected apps and can be disconnected.
   Header tokens (`Authorization: Bearer shp_mcpx_…`) remain for scripts;
   `?key=` in the URL is legacy and goes away with `ALLOW_URL_TOKENS=false`.
@@ -145,8 +166,11 @@ MCP.
    Privacy Policy URL `<DASHBOARD_URL>/privacy`, Terms of Service URL
    `<DASHBOARD_URL>/terms` and User data deletion > Data deletion instructions
    URL `<DASHBOARD_URL>/data-deletion`.
-5. **Vercel**, the `mcp-shipsar` project → Settings → Environment Variables
-   (Production), secrets marked Sensitive:
+5. **Vercel, the main app**: the `mcp-shipsar` project → Settings → Build and
+   Deployment → **Root Directory `apps/web`** (keep "Include files outside the
+   root directory" on, Framework Preset Other, Node.js 22.x), then Settings →
+   Environment Variables (Production), secrets marked Sensitive. Every
+   variable is listed with notes in `apps/web/.env.sample`:
 
    | Name | Value |
    |---|---|
@@ -163,13 +187,26 @@ MCP.
    | `ANTHROPIC_API_KEY` | Optional: an Anthropic API key (Claude Console, API keys); turns on the scheduler's caption helper. Without it the helper is hidden |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
+   | `OWNER_EMAILS` | The owners' emails, comma separated (they may upload the site's images; `/admin` sends them to the admin app) |
+   | `ADMIN_APP_URL` | The admin app's address, e.g. `https://admin.socioweft.com` |
 
    Delete the old server-wide variables, which are no longer read:
    `ADMIN_URL`, `MCP_API_KEY`, `GOOGLE_SERVICE_ACCOUNT_JSON`, `GA4_PROPERTY_ID`,
    `GSC_SITES`, `GOOGLE_OAUTH_*`, `BING_*`, `PAGESPEED_API_KEY`,
    `CLARITY_API_TOKEN`, `DATAFORSEO_*`, `SITE_URL`, `INDEXNOW_KEY`,
    `DASHBOARD_EMAILS`, `GOOGLE_LOGIN_*`.
-6. **Redeploy**, then sign up at the app's address. For Shipsar itself: set
+6. **Vercel, the admin app**: Add New → Project → import the same GitHub
+   repo → Root Directory **`apps/admin`**, Framework Preset Other. Environment
+   Variables (all in `apps/admin/.env.sample`): `EXTERNAL_DATABASE_URL`,
+   `EXTERNAL_REDIS_REST_URL`, `EXTERNAL_REDIS_REST_TOKEN`, `SESSION_SECRET`
+   and `OWNER_EMAILS` with the same values as the main app, `ADMIN_APP_URL`
+   (this project's own address), `DASHBOARD_URL` (the main app's), and
+   optionally `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (add
+   `<ADMIN_APP_URL>/login/google/callback` to the OAuth client's redirect URIs),
+   the `MEDIA_S3_*` values for the share-image upload button, and
+   `LEGAL_NAME`, `LEGAL_ADDRESS`, `CONTACT_EMAIL`. Then Settings → Domains:
+   add e.g. `admin.socioweft.com`.
+7. **Redeploy**, then sign up at the app's address. For Shipsar itself: set
    the website to `https://www.shipsar.com`, connect Google, Bing, Clarity and
    DataForSEO, and replace the IndexNow key file in `frontend/public/` with
    the one the page shows (or keep using the old one by adding a file with the
@@ -179,7 +216,7 @@ MCP.
 
 Every scheduled job runs through **Upstash QStash**, which works on Vercel's
 free plan at any frequency. QStash schedules call `POST /api/jobs`
-(`api/jobs.ts`) with a small JSON body such as `{"job":"tick"}`:
+(`apps/web/api/jobs.ts`) with a small JSON body such as `{"job":"tick"}`:
 
 | Schedule | When (UTC) | What |
 | - | - | - |
@@ -211,7 +248,7 @@ also works.
    same schedules). `--tick-every 2` changes the tick's minutes.
 3. Once QStash's logs show the first tick, the old schedulers can go: the
    GitHub Actions workflow `.github/workflows/publish-scheduled-posts.yml` and
-   the `crons` in `vercel.json`. Until then they keep working; as soon as the
+   the `crons` in `apps/web/vercel.json`. Until then they keep working; as soon as the
    QStash variables are set, `/api/cron/*` and `/api/automation-cron` step
    aside (they answer `skipped`) so nothing runs twice. Add `?force=1` to run
    one of them by hand anyway.
@@ -226,7 +263,7 @@ Every limit (sign-in tries, sign-ups, report emails, uploads and so on) goes
 through `ExternalStore.underLimit`, which uses **Upstash Ratelimit**
 (`@upstash/ratelimit`, fixed windows) on the app's own Upstash Redis
 (`EXTERNAL_REDIS_REST_URL` / `_TOKEN`); nothing new to set. Tests and local
-runs without Upstash count in memory with the same rule (`src/external/ratelimit.ts`).
+runs without Upstash count in memory with the same rule (`packages/core/src/external/ratelimit.ts`).
 
 ## Media uploads: Neon Object Storage
 
@@ -320,14 +357,14 @@ Two pages for each account's connected Instagram, under Automation:
   doesn't win. It shows the top three blocks (each with a button that puts
   the next such time in the form), a weekday-by-time heat map, and the best
   day and time of day. It needs at least 8 posts and no extra setup
-  (`src/automation/bestTimes.ts`, `src/automation/postStats.ts`).
+  (`packages/core/src/automation/bestTimes.ts`, `packages/core/src/automation/postStats.ts`).
 - **Caption helper** (only when the server has `ANTHROPIC_API_KEY`): from a
   short description of the post and a tone, Claude (`claude-opus-5-5`)
   drafts three captions with 5 to 15 hashtags each, in the voice of the
   account's eight best-performing past captions, or improves the caption
   already typed. "Use this caption" puts a draft in the caption box to edit.
   Limited to 20 drafts an hour and 60 a day per account; each draft is
-  billed to the key's Anthropic account (`src/automation/captionAssist.ts`).
+  billed to the key's Anthropic account (`packages/core/src/automation/captionAssist.ts`).
   The request has server-side fallbacks on, so if Claude declines a brief
   for safety reasons the API retries it on another model.
 
@@ -343,14 +380,14 @@ from the device straight into the bucket. Photos must be JPEG; videos MP4 or MOV
 
 **Publishing job.** With Upstash QStash set up (see "Scheduled jobs" below),
 the `tick` schedule publishes what is due every few minutes and the rest of
-this paragraph is only the fallback. `api/cron/publish.ts` publishes what is due. It needs
+this paragraph is only the fallback. `apps/web/api/cron/publish.ts` publishes what is due. It needs
 `CRON_SECRET` (16+ characters) in the Vercel project and must be called with
 `Authorization: Bearer <CRON_SECRET>` every 5 minutes. Vercel's free plan runs
 its own crons only once a day (a more frequent one fails the deploy), so the
 GitHub Actions workflow `.github/workflows/publish-scheduled-posts.yml` calls
 it instead; give the repository the secrets `DASHBOARD_URL` and `CRON_SECRET`.
 On Vercel Pro you can use a Vercel cron instead (`"crons": [{ "path":
-"/api/cron/publish", "schedule": "*/5 * * * *" }]` in `vercel.json`). Each run
+"/api/cron/publish", "schedule": "*/5 * * * *" }]` in `apps/web/vercel.json`). Each run
 makes a post's media container up to 20 minutes early so reels are processed
 by their time, publishes when the time comes, waits while the account is at
 Instagram's 24-hour limit (100 posts), retries Meta's passing errors three
@@ -358,7 +395,7 @@ times, and marks a post failed with Instagram's reason otherwise.
 
 **Where it's kept.** Postgres tables `mcpx_scheduled_posts`,
 `mcpx_saved_replies`, `mcpx_inbox_contacts` and `mcpx_inbox_reads`
-(`src/automation/scheduleInboxStore.ts`), deleted with the account. Messages
+(`packages/core/src/automation/scheduleInboxStore.ts`), deleted with the account. Messages
 and comments themselves stay at Instagram and are read live when the inbox
 opens, so the inbox needs no webhook; `/api/meta-webhook` stays the only one,
 for the auto-reply rules. Messages go out through the
@@ -392,8 +429,8 @@ prompts, every day or less often, through the account's own DataForSEO.
   and an optional monthly cap; accounts without DataForSEO or a website are
   skipped. Each check's real charge is saved and the month's spend is shown.
 
-**Daily job.** `api/cron/ai-visibility.ts`, a Vercel cron at 01:15 UTC
-(`vercel.json`; the free plan allows daily crons), needs `CRON_SECRET` (16+
+**Daily job.** `apps/web/api/cron/ai-visibility.ts`, a Vercel cron at 01:15 UTC
+(`apps/web/vercel.json`; the free plan allows daily crons), needs `CRON_SECRET` (16+
 characters). Each run first fetches the answers queued earlier (free) and then
 queues the checks that are due. DataForSEO takes up to 45 minutes to answer, so
 a check is scored on the next run, or as soon as someone opens the page or
@@ -404,7 +441,7 @@ A run where DataForSEO refuses everything (for example an empty balance) is
 tried again the next day.
 
 **Where it's kept.** Postgres tables `mcpx_aivis_settings`,
-`mcpx_aivis_prompts` and `mcpx_aivis_checks` (`src/aivis/store.ts`, also run by
+`mcpx_aivis_prompts` and `mcpx_aivis_checks` (`packages/core/src/aivis/store.ts`, also run by
 `pnpm db:migrate`), deleted with the account; checks older than 400 days are
 removed.
 
@@ -621,7 +658,7 @@ download as CSV; the activity page lists every step and why any was skipped.
 
 Tables: `mcpx_ig_routes`, `mcpx_ig_rules`, `mcpx_ig_events`,
 `mcpx_ig_contacts`, `mcpx_ig_sends`, `mcpx_ig_links`, `mcpx_ig_jobs`
-(`src/automation/schema.ts`), created with the rest. Deleting an account
+(`packages/core/src/automation/schema.ts`), created with the rest. Deleting an account
 deletes its automations, contacts and logs.
 
 The dashboard stays script-free: the builder shows and hides its sections
@@ -650,8 +687,8 @@ nothing spends DataForSEO credit.
     2 watched pages are measured, since each run takes 10 to 40 seconds.
   Watched pages are up to 5 pages of the account's website (default: its home page).
 
-The job is `api/cron/reports.ts`, run by Vercel Cron once a day at 02:30 UTC
-(08:00 India time; `vercel.json` > `crons`). It uses the same **`CRON_SECRET`** as the
+The job is `apps/web/api/cron/reports.ts`, run by Vercel Cron once a day at 02:30 UTC
+(08:00 India time; `apps/web/vercel.json` > `crons`). It uses the same **`CRON_SECRET`** as the
 automation job (16+ characters): Vercel Cron sends it as `Authorization: Bearer …`,
 the job refuses anything else, and it stays off without it. Once a day fits
 Vercel's Hobby plan. It also needs SMTP. It works through due accounts three at a time
@@ -659,7 +696,7 @@ and stops starting new ones 75 seconds before its 300-second limit; accounts it
 doesn't reach go first the next day. Every send, check and failure shows in that
 account's activity log as "Reports & alerts". On a Hobby plan without Fluid
 Compute the limit is 60 seconds: lower `maxDuration` and `CRON_MAX_SECONDS` in
-`src/reports/cron.ts` to match.
+`packages/core/src/reports/cron.ts` to match.
 
 ## Competitor tracking
 
@@ -675,7 +712,7 @@ count and the page says so.
   connected Instagram (`instagram_basic` is enough). One call per competitor
   per day; it counts against that Instagram account's hourly Graph limit.
 - **Daily job:** `GET /api/cron/competitors` with
-  `Authorization: Bearer <CRON_SECRET>`. `vercel.json` runs it daily at 00:30
+  `Authorization: Bearer <CRON_SECRET>`. `apps/web/vercel.json` runs it daily at 00:30
   UTC (06:00 IST), which Hobby plans allow. Each run works in small batches
   for up to 45 seconds; each competitor is tried once per UTC day, so if a run
   stops early, calling it again (more often on Pro, or from an outside
@@ -684,7 +721,7 @@ count and the page says so.
   takes a new one (twice an hour at most per competitor).
 - **Tables:** `mcpx_competitors`, `mcpx_competitor_snapshots` (one row per
   day, about a year kept) and `mcpx_competitor_posts` (the newest 60), in
-  `src/competitors/schema.ts`. They go when the account is deleted.
+  `packages/core/src/competitors/schema.ts`. They go when the account is deleted.
 - **In Claude:** `ig_competitors`, `ig_competitor_history` and
   `ig_competitor_track` (adds or removes a tracked account; posts nothing).
 
@@ -693,7 +730,7 @@ count and the page says so.
 Which Instagram posts, DM automations and bio links led to visits, key
 events and revenue in the account's GA4 property (read only, the same
 Google connection). It works from UTM tags, one convention everywhere
-(`src/attribution/utm.ts`):
+(`packages/core/src/attribution/utm.ts`):
 
 | Tag | Value |
 |---|---|
@@ -727,34 +764,44 @@ usually count as direct; revenue needs GA4 ecommerce purchase events.
 - **Dashboard** (`/`): the top numbers for the last 28 days (or 7, 90, or any dates), each against the period before, with a chart: Google search clicks, website sessions and key events, Instagram reach and followers, automation links sent and clicked, AI visibility, and competitors. Each card links to its details. A service that isn't connected shows a short prompt to connect it.
 - **Reports** (`/reports`): the same sources in detail, for a preset or custom date range, with or without the period before: Search Console (by day, top searches, top pages), Google Analytics (by day, channels, key events, landing pages), Bing (by day, top searches), page speed from the Chrome UX Report, Instagram (by day, posts with reach, live stories), automations (by day, by automation), post conversions, AI visibility and competitors. Every table downloads as CSV (`/reports/export.csv?table=...`), with formula-looking cells made safe for spreadsheets.
 - **Activity** (`/activity`): the account's activity log, moved off the Dashboard.
-- Numbers come only from the account's own connections and free sources (no DataForSEO spend), and are kept for 30 minutes per account and range in `mcpx_insights_cache` (`src/insights/`). Refresh skips the cache, up to 12 times an hour. Each fresh read writes one "Reports" line to the activity log.
+- Numbers come only from the account's own connections and free sources (no DataForSEO spend), and are kept for 30 minutes per account and range in `mcpx_insights_cache` (`packages/core/src/insights/`). Refresh skips the cache, up to 12 times an hour. Each fresh read writes one "Reports" line to the activity log.
 - **Sidebar**: on phones it's a menu behind the Menu button (a checkbox, no script). On wider screens Collapse shrinks it to icons; the choice is kept in a cookie (`sw_nav`) by a small form post to `/ui/sidebar`. The top bar stays put and the sidebar and page scroll separately. The admin panel uses the same frame.
 
 ## Public site and admin panel
 
-Visitors who aren't signed in get the public site (`src/site/`), server
+Visitors who aren't signed in get the public site (`packages/core/src/site/`), server
 rendered with no scripts under the same strict CSP as the app:
 
 - `/` home, `/features`, `/pricing`, `/about`, `/contact`, `/privacy`,
-  `/terms`, `/data-deletion`. Feature copy lives in `src/site/features.ts`;
+  `/terms`, `/data-deletion`. Feature copy lives in `packages/core/src/site/features.ts`;
   features still in review carry `live: false` and show "Coming soon".
 - `/docs` and `/docs/mcp`: how to add the MCP server to Claude, and every tool
   with its arguments, read from the tool registry at runtime
-  (`src/site/catalog.ts`), so the list can't drift. Tools are grouped by the
-  service lists in `src/dashboard/landing.ts`; anything not listed there shows
+  (`packages/core/src/site/catalog.ts`), so the list can't drift. Tools are grouped by the
+  service lists in `packages/core/src/dashboard/landing.ts`; anything not listed there shows
   under "More tools".
 - `/blog`, `/blog/<slug>`, `/blog/category/<slug>`, `/blog/tag/<slug>` and
   `/blog/rss.xml`, with Open Graph, article meta and JSON-LD.
-- `/pages/<slug>` for pages written in the admin panel.
+- `/pages/<slug>` for pages written in the admin app.
 - `/robots.txt`, `/sitemap.xml`, `/llms.txt` and `/llms-full.txt`
   (https://llmstxt.org; the second lists every MCP tool for AI assistants).
 
-The **admin panel** at `/admin` is for the owner only: an account whose email
-is in `OWNER_EMAILS` and confirmed. Everyone else gets a 404. It uses the
-normal sign-in and the app's same-origin form check, and writes every change to
-an admin log. Sidebar:
+The **admin app** (`apps/admin`) is its own Vercel project on its own domain
+(`ADMIN_APP_URL`), for the owners only: accounts whose email is in
+`OWNER_EMAILS` and confirmed. Owners sign in there with their SocioWeft email
+and password, or Google when it's set up; nobody can sign up there. Its
+session cookie is its own, signed with a key made from `SESSION_SECRET`, so a
+main-app session doesn't open it, and a password change on the main app signs
+the owner out here too. Forms go through a same-origin check, and every
+change is written to an admin log. The main app's old `/admin` addresses send
+owners to the admin app (everyone else still gets a 404). Sidebar:
 
-- **Overview**: accounts, sign-ups per day, MCP use, posts and unread messages.
+- **Overview**: users, new users in 7 and 30 days, active in 7 days,
+  individual and agency accounts, client workspaces, sign-ups per day,
+  connected services (how many accounts use each), MCP use and tokens,
+  automations, scheduled posts, link-in-bio pages, unread messages, and
+  background job health (overdue scheduled posts and automation follow-ups,
+  failed posts).
 - **Blog posts**: write in Markdown, preview, save drafts, publish now or at a
   time (India time); scheduled posts go live by themselves when the time comes.
 - **Pages**: replace the text of About, Pricing, Privacy, Terms or Data
@@ -770,7 +817,7 @@ an admin log. Sidebar:
 
 Tables: `mcpx_site_posts`, `mcpx_site_pages`, `mcpx_site_messages`,
 `mcpx_site_settings`, `mcpx_site_account_flags` and `mcpx_admin_log`
-(`src/site/store.ts`), created on first use or by `pnpm db:migrate`.
+(`packages/core/src/site/store.ts`), created on first use or by `pnpm db:migrate`.
 
 ## Link-in-bio
 
@@ -795,7 +842,7 @@ for the last 7, 30 or 90 days. Claude reads the same through `bio_page` and
   published page and be shown, so the address can't be used as an open
   redirect. The saved address is checked again before redirecting. The
   redirect adds SocioWeft's UTM tags (`utm_medium=bio`,
-  `utm_content=link_<id>`, see `src/attribution/utm.ts`) so the post-to-sale
+  `utm_content=link_<id>`, see `packages/core/src/attribution/utm.ts`) so the post-to-sale
   report can credit sales to each bio link; a saved link that already has its
   own `utm_` tags is left as written.
 - **What's counted, and what isn't kept**: each view or click keeps its time,
@@ -816,7 +863,7 @@ for the last 7, 30 or 90 days. Claude reads the same through `bio_page` and
   trimmed.
 
 Tables: `mcpx_bio_pages`, `mcpx_bio_links`, `mcpx_bio_events`
-(`src/linkbio/schema.ts`), created by the app on first use or by
+(`packages/core/src/linkbio/schema.ts`), created by the app on first use or by
 `pnpm db:migrate`. Deleting an account deletes its page, links and counts.
 
 ## Individual and agency accounts
@@ -842,7 +889,7 @@ Individual) or **Agency** (manages accounts for clients, with a team).
 - Invite links work once, for 7 days, only for the invited address. Deleting
   the admin's account deletes the agency's clients.
 - Tables: `mcpx_account_profiles`, `mcpx_workspaces`, `mcpx_agency_team`,
-  `mcpx_workspace_members`, `mcpx_workspace_invites` (`src/workspaces/`).
+  `mcpx_workspace_members`, `mcpx_workspace_invites` (`packages/core/src/workspaces/`).
 
 ## Google Business Profile (Growth > Business Profile)
 
@@ -884,14 +931,14 @@ email, which goes out in the first week of each month.
   admin changes it. The logo is a public https PNG or JPEG under 1 MB,
   downloaded once when saved (private and internal addresses refused,
   redirects not followed) and kept decoded in the database.
-- The PDF is written by `src/pdf/writer.ts`, with no new dependency: the
+- The PDF is written by `packages/core/src/pdf/writer.ts`, with no new dependency: the
   standard Helvetica fonts, so characters outside Latin script (such as
   Devanagari) and emoji print as "?".
 
 ## Daily job
 
 With QStash set up, the `socioweft-daily` schedule runs this, one account per
-queued message (see "Scheduled jobs"). Fallback: `/api/cron/daily` (Vercel cron in `vercel.json`, once a day at 01:10 UTC,
+queued message (see "Scheduled jobs"). Fallback: `/api/cron/daily` (Vercel cron in `apps/web/vercel.json`, once a day at 01:10 UTC,
 which the free plan allows) runs the rank tracker's checks, then the monthly
 report emails. It needs `CRON_SECRET`, which Vercel sends by itself. Work
 that doesn't fit in the function's 60 seconds is picked up the next day.
@@ -899,54 +946,61 @@ that doesn't fit in the function's 60 seconds is picked up the next day.
 ## Run locally
 
 ```bash
-cd mcp-server
 pnpm install
-cp env.sample .env      # EXTERNAL_DATABASE_URL is required; without EXTERNAL_REDIS_* rate limits and links are in memory
-pnpm db:migrate         # creates the mcpx_* tables (the app also does on first use)
-pnpm dev                # app http://127.0.0.1:3333/, MCP http://127.0.0.1:3333/mcp
+cp apps/web/.env.sample apps/web/.env       # EXTERNAL_DATABASE_URL is required; without EXTERNAL_REDIS_* rate limits and links are in memory
+pnpm db:migrate                             # creates the mcpx_* tables (the app also does on first use)
+pnpm dev                                    # main app http://127.0.0.1:3333/, MCP http://127.0.0.1:3333/mcp
+cp apps/admin/.env.sample apps/admin/.env   # same database, SESSION_SECRET and OWNER_EMAILS
+pnpm dev:admin                              # admin app http://127.0.0.1:3334/
 pnpm typecheck
 pnpm test
 ```
 
-Set `DASHBOARD_URL=http://127.0.0.1:3333` and `SESSION_SECRET` in `.env`.
+Set `DASHBOARD_URL=http://127.0.0.1:3333` and `SESSION_SECRET` in
+`apps/web/.env`, and in `apps/admin/.env` the same `SESSION_SECRET`,
+`DASHBOARD_URL=http://127.0.0.1:3333` and `ADMIN_APP_URL=http://127.0.0.1:3334`.
 Without SMTP, a local run prints the confirmation and reset emails to the
-terminal. For Google, add the two `http://127.0.0.1:3333/...` redirect URIs
-to the OAuth client.
+terminal. For Google, add the `http://127.0.0.1:3333/...` redirect URIs to the
+OAuth client.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `api/mcp.ts` | Vercel function for `/mcp` |
-| `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
-| `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 107 tools |
-| `src/gate.ts` | The account's switch, website check and activity log before every outside call |
-| `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
-| `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
-| `src/external/accountEnv.ts` | One account's connections → the tools' settings |
-| `src/external/config.ts`, `mail.ts`, `redis.ts` | Env and the Postgres pool, SMTP, Upstash REST client (and an in-memory one) |
-| `src/dashboard/` | The web app: sign-in and Google (`auth.ts`), routes (`handler.ts`), HTML (`pages.ts`) |
-| `src/workspaces/` | Individual and agency accounts, clients, team, assignments and the top bar's picker |
-| `src/gbp/`, `src/gbpTools.ts` | Google Business Profile: its own sign-in, reviews, replies, updates, performance |
-| `src/ranks/`, `src/rankTools.ts`, `src/dailyCron.ts` | Rank tracker and the daily job |
-| `src/clientReports/`, `src/pdf/writer.ts` | Branded monthly PDF reports and the PDF writer |
-| `src/linkbio/`, `src/linkbioTools.ts` | Link-in-bio: rules, tables, store, public page and editor, routes, and the `bio_*` tools |
-| `src/googleTools.ts`, `src/google/` | Search Console and GA4 |
-| `src/seoTools.ts`, `src/seo/` | PageSpeed, Bing, IndexNow, site audit, Clarity |
-| `src/dataforseoTools.ts`, `src/dataforseoMoreTools.ts`, `src/dataforseo/` | DataForSEO tools and the AI answer check |
-| `src/instagramTools.ts`, `src/instagram/` | Instagram tools and Meta's sign-in |
-| `src/metaAdsTools.ts` | Meta Ads tools |
-| `src/dashboard/legal.ts` | Privacy, terms, data deletion and contact pages |
-| `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
-| `api/jobs.ts`, `src/queue/`, `scripts/qstash-setup.ts` | Upstash QStash: the signed job endpoint, what each job does and how it splits per account, and the script that creates the schedules |
-| `src/external/ratelimit.ts` | Upstash Ratelimit behind `underLimit` |
-| `src/media/` | Scheduler uploads to S3-compatible storage (Neon Object Storage): signed upload and download links, the upload button's script |
-| `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
-| `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
-| `src/competitors/`, `src/competitorTools.ts`, `api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
-| `src/aivis/`, `src/aiVisibilityTools.ts`, `api/cron/ai-visibility.ts` | AI visibility: engines and costs (`engines.ts`), scoring (`score.ts`), tables (`store.ts`), daily job (`job.ts`, `cron.ts`), reports (`report.ts`), page (`page.ts`, `routes.ts`) and its two tools |
-| `api/cron/reports.ts`, `src/reports/` | Weekly report emails and SEO alerts: the daily job (`cron.ts`, `run.ts`), data (`collect.ts`), checks (`alerts.ts`), emails (`email.ts`), settings (`settings.ts`) |
-| `src/dashboard/reports.ts`, `reportsRoutes.ts` | The Reports & alerts settings section and its form routes |
-| `src/automation/postStats.ts`, `bestTimes.ts`, `captionAssist.ts`; `src/dashboard/schedulerAssist.ts`, `schedulerAssistPages.ts` | The scheduler's best posting times and Claude caption helper |
-| `src/local.ts` | Plain Node server for local runs or a VPS |
+| `apps/admin/src/app.ts` | The admin app: owner sign-in (password or Google), its own session, uploads, routing |
+| `apps/admin/src/routes.ts`, `views.ts` | The admin app's pages: overview with usage stats, posts, pages, messages, users, settings, log |
+| `apps/admin/api/admin.ts`, `apps/admin/local.ts` | The admin app's Vercel function and local server |
+| `apps/admin/test/` | The admin app's tests, run beside the main app on one database |
+| `apps/web/api/mcp.ts` | Vercel function for `/mcp` |
+| `apps/web/api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
+| `packages/core/src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
+| `packages/core/src/tools.ts` | Builds the server with all 107 tools |
+| `packages/core/src/gate.ts` | The account's switch, website check and activity log before every outside call |
+| `packages/core/src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
+| `packages/core/src/external/schema.ts`, `apps/web/scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
+| `packages/core/src/external/accountEnv.ts` | One account's connections → the tools' settings |
+| `packages/core/src/external/config.ts`, `mail.ts`, `redis.ts` | Env and the Postgres pool, SMTP, Upstash REST client (and an in-memory one) |
+| `packages/core/src/dashboard/` | The web app: sign-in and Google (`auth.ts`), routes (`handler.ts`), HTML (`pages.ts`) |
+| `packages/core/src/workspaces/` | Individual and agency accounts, clients, team, assignments and the top bar's picker |
+| `packages/core/src/gbp/`, `packages/core/src/gbpTools.ts` | Google Business Profile: its own sign-in, reviews, replies, updates, performance |
+| `packages/core/src/ranks/`, `packages/core/src/rankTools.ts`, `packages/core/src/dailyCron.ts` | Rank tracker and the daily job |
+| `packages/core/src/clientReports/`, `packages/core/src/pdf/writer.ts` | Branded monthly PDF reports and the PDF writer |
+| `packages/core/src/linkbio/`, `packages/core/src/linkbioTools.ts` | Link-in-bio: rules, tables, store, public page and editor, routes, and the `bio_*` tools |
+| `packages/core/src/googleTools.ts`, `packages/core/src/google/` | Search Console and GA4 |
+| `packages/core/src/seoTools.ts`, `packages/core/src/seo/` | PageSpeed, Bing, IndexNow, site audit, Clarity |
+| `packages/core/src/dataforseoTools.ts`, `packages/core/src/dataforseoMoreTools.ts`, `packages/core/src/dataforseo/` | DataForSEO tools and the AI answer check |
+| `packages/core/src/instagramTools.ts`, `packages/core/src/instagram/` | Instagram tools and Meta's sign-in |
+| `packages/core/src/metaAdsTools.ts` | Meta Ads tools |
+| `packages/core/src/dashboard/legal.ts` | Privacy, terms, data deletion and contact pages |
+| `apps/web/api/meta-webhook.ts`, `apps/web/api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
+| `apps/web/api/jobs.ts`, `packages/core/src/queue/`, `apps/web/scripts/qstash-setup.ts` | Upstash QStash: the signed job endpoint, what each job does and how it splits per account, and the script that creates the schedules |
+| `packages/core/src/external/ratelimit.ts` | Upstash Ratelimit behind `underLimit` |
+| `packages/core/src/media/` | Scheduler uploads to S3-compatible storage (Neon Object Storage): signed upload and download links, the upload button's script |
+| `packages/core/src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
+| `packages/core/src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `packages/core/src/competitors/`, `packages/core/src/competitorTools.ts`, `apps/web/api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
+| `packages/core/src/aivis/`, `packages/core/src/aiVisibilityTools.ts`, `apps/web/api/cron/ai-visibility.ts` | AI visibility: engines and costs (`engines.ts`), scoring (`score.ts`), tables (`store.ts`), daily job (`job.ts`, `cron.ts`), reports (`report.ts`), page (`page.ts`, `routes.ts`) and its two tools |
+| `apps/web/api/cron/reports.ts`, `packages/core/src/reports/` | Weekly report emails and SEO alerts: the daily job (`cron.ts`, `run.ts`), data (`collect.ts`), checks (`alerts.ts`), emails (`email.ts`), settings (`settings.ts`) |
+| `packages/core/src/dashboard/reports.ts`, `reportsRoutes.ts` | The Reports & alerts settings section and its form routes |
+| `packages/core/src/automation/postStats.ts`, `bestTimes.ts`, `captionAssist.ts`; `packages/core/src/dashboard/schedulerAssist.ts`, `schedulerAssistPages.ts` | The scheduler's best posting times and Claude caption helper |
+| `apps/web/local.ts` | Plain Node server for local runs or a VPS |
