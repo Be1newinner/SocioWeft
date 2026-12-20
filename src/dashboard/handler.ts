@@ -9,6 +9,7 @@ import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { listSites } from "../google/searchConsole.js";
 import { metaAuthUrl, metaConnect } from "../instagram/graph.js";
 import { checkAuthorize, formActionSource, handleOAuthApi } from "../oauth/server.js";
+import { handleSchedulerInbox } from "./schedulerInbox.js";
 import {
   checkPassword,
   cookie,
@@ -568,6 +569,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!pick) return home({ error: "Pick one of the Instagram accounts listed." }, 400);
     return saved("instagram", { ...ig, igUserId: pick.id, username: pick.username }, "igsaved");
   }
+
+  // Automation > Instagram: the post scheduler and the inbox (src/dashboard/schedulerInbox.ts).
+  if (route.startsWith("automation") && (await handleSchedulerInbox({ route, method, query, form: f, account, store, config, render: (status, body) => html(res, status, body), go: (to) => redirect(res, to), fetch: deps.fetch }))) return;
 
   if (route === "password" && method === "POST") {
     const password = f.password ?? "";
