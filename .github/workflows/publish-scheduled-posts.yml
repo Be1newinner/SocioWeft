@@ -1,0 +1,33 @@
+# Publishes scheduled Instagram posts: calls the app's publishing job every
+# 5 minutes. Vercel's free plan runs its own crons only once a day, so the
+# schedule lives here. GitHub may start a scheduled run a few minutes late.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   DASHBOARD_URL  the app's address, e.g. https://mcp.shipsar.com
+#   CRON_SECRET    the same value as the Vercel project's CRON_SECRET
+name: Publish scheduled posts
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Run the publishing job
+        env:
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$DASHBOARD_URL" ] || [ -z "$CRON_SECRET" ]; then
+            echo "Set the DASHBOARD_URL and CRON_SECRET repository secrets to publish scheduled posts."
+            exit 0
+          fi
+          curl --fail-with-body --silent --show-error --max-time 90 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "${DASHBOARD_URL%/}/api/cron/publish"
