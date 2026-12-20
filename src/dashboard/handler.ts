@@ -31,6 +31,7 @@ import {
 import { handleAutomation, trackedLink } from "./automation.js";
 import { landingPage } from "./landing.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
+import { handleReportsRoute, reportsView } from "./reportsRoutes.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
 
 /**
@@ -71,6 +72,8 @@ const NOTICES: Record<string, string> = {
   verified: "Email confirmed. Sign in to start.",
   reset: "Password changed. Sign in with it.",
   deleted: "Your account was deleted.",
+  reports: "Report and alert settings saved.",
+  reportsent: "This week's report is on its way to your inbox.",
 };
 
 /** The sidebar page each notice belongs to, so a saved form returns to its own page. */
@@ -86,13 +89,15 @@ const NOTICE_PAGE: Record<string, string> = {
   instagram: "/settings",
   igsaved: "/settings",
   refreshed: "/settings",
+  reports: "/settings",
+  reportsent: "/settings",
 };
 const done = (n: string) => `${NOTICE_PAGE[n] ?? "/"}?n=${n}`;
 
 /** The sidebar page a route's form lives on, for showing its errors there. */
 export function tabOf(route: string): HomeTab {
   if (/^(tokens|apps|mcp-access)(\/|$)/.test(route)) return "mcp";
-  if (/^(settings|site|connections|connect|password|account)(\/|$)/.test(route)) return "settings";
+  if (/^(settings|site|connections|connect|password|account|reports)(\/|$)/.test(route)) return "settings";
   return "dashboard";
 }
 
@@ -396,11 +401,12 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const who = account.email;
 
   const home = async (extra: Partial<HomeView> = {}, status = 200) => {
-    const [tokens, log, connections, apps] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id)]);
+    const [tokens, log, connections, apps, reportRow] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id), store.reports(account.id)]);
+    const reports = reportsView(account, connections, reportRow, Boolean(mailer));
     return html(
       res,
       status,
-      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, reports, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -572,6 +578,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // Automation > Instagram: the post scheduler and the inbox (src/dashboard/schedulerInbox.ts).
   if (route.startsWith("automation") && (await handleSchedulerInbox({ route, method, query, form: f, account, store, config, render: (status, body) => html(res, status, body), go: (to) => redirect(res, to), fetch: deps.fetch }))) return;
+
+  // Weekly report email and SEO alerts.
+  const reported = await handleReportsRoute(route, method, raw, { store, config, mailer, account, who });
+  if (reported) return "error" in reported ? home({ error: reported.error }, reported.status) : redirect(res, reported.redirect);
 
   if (route === "password" && method === "POST") {
     const password = f.password ?? "";

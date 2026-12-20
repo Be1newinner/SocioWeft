@@ -10,6 +10,10 @@
     "api/mcp.ts": { "maxDuration": 60 },
     "api/dashboard.ts": { "maxDuration": 15 },
     "api/meta-webhook.ts": { "maxDuration": 60 },
-    "api/automation-cron.ts": { "maxDuration": 60 }
-  }
+    "api/automation-cron.ts": { "maxDuration": 60 },
+    "api/cron/reports.ts": { "maxDuration": 300 }
+  },
+  "crons": [
+    { "path": "/api/cron/reports", "schedule": "30 2 * * *" }
+  ]
 }

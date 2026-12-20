@@ -158,7 +158,7 @@ MCP.
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
-   | `CRON_SECRET` | Optional: protects `/api/automation-cron`, which sends follow-ups and queued DMs |
+   | `CRON_SECRET` | Optional: protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/reports` (weekly reports and SEO alerts, which stay off without it) |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
@@ -453,6 +453,38 @@ The dashboard stays script-free: the builder shows and hides its sections
 with CSS (`:has()`), so the CSP is unchanged except that the builder page
 adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
 thumbnails.
+## Weekly reports and SEO alerts
+
+Each account can switch these on under **Settings > Reports & alerts**. Emails go only to the account's own address, and only free sources are
+read (Search Console, GA4, Instagram insights, URL Inspection, PageSpeed), so
+nothing spends DataForSEO credit.
+
+- **Weekly report:** the last 7 days of Search Console (clicks, impressions,
+  CTR, average position, top queries), GA4 (users, sessions, views, key events)
+  and Instagram (reach, views, engagement, link taps, followers), each against
+  the week before, on the weekday the account picks. Search Console runs about
+  3 days behind, so its week ends 3 days ago. "Email me this week's report now"
+  sends one at once (3 an hour).
+- **SEO alerts**, checked once a day, each emailed once when it changes:
+  - rankings: a query's average position drops by N places week over week
+    (default 3), counting only queries with at least M impressions in both weeks
+    (default 100); a query is alerted again after 7 days at the earliest;
+  - indexing: a watched page's URL Inspection verdict stops being PASS;
+  - PageSpeed: a watched page's mobile performance score falls below a floor
+    (default 50) or by N points since the last check (default 10). Only the first
+    2 watched pages are measured, since each run takes 10 to 40 seconds.
+  Watched pages are up to 5 pages of the account's website (default: its home page).
+
+The job is `api/cron/reports.ts`, run by Vercel Cron once a day at 02:30 UTC
+(08:00 India time; `vercel.json` > `crons`). It uses the same **`CRON_SECRET`** as the
+automation job (16+ characters): Vercel Cron sends it as `Authorization: Bearer …`,
+the job refuses anything else, and it stays off without it. Once a day fits
+Vercel's Hobby plan. It also needs SMTP. It works through due accounts three at a time
+and stops starting new ones 75 seconds before its 300-second limit; accounts it
+doesn't reach go first the next day. Every send, check and failure shows in that
+account's activity log as "Reports & alerts". On a Hobby plan without Fluid
+Compute the limit is 60 seconds: lower `maxDuration` and `CRON_MAX_SECONDS` in
+`src/reports/cron.ts` to match.
 
 ## Run locally
 
@@ -494,4 +526,6 @@ to the OAuth client.
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `api/cron/reports.ts`, `src/reports/` | Weekly report emails and SEO alerts: the daily job (`cron.ts`, `run.ts`), data (`collect.ts`), checks (`alerts.ts`), emails (`email.ts`), settings (`settings.ts`) |
+| `src/dashboard/reports.ts`, `reportsRoutes.ts` | The Reports & alerts settings section and its form routes |
 | `src/local.ts` | Plain Node server for local runs or a VPS |

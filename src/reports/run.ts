@@ -1,0 +1,164 @@
+import type { DashboardConfig } from "../external/config.js";
+import type { Mailer } from "../external/mail.js";
+import type { Connections, ExternalStore } from "../external/store.js";
+import { defaultHttp, type SeoHttp } from "../seo/http.js";
+import { checkAlerts } from "./alerts.js";
+import { collectWeekly, sourcesFor, type ReportSources } from "./collect.js";
+import { alertEmail, reportEmail } from "./email.js";
+
+/**
+ * The scheduled job (api/cron/reports.ts, once a day): sends the weekly
+ * reports that are due and runs each account's SEO checks, a few accounts at
+ * a time, and stops starting new ones before the function's time runs out.
+ * An account that isn't reached today is first in line tomorrow. Every send
+ * and failure goes in that account's activity log.
+ */
+
+export interface JobDeps {
+  store: ExternalStore;
+  config: DashboardConfig;
+  mailer: Mailer | null;
+  http?: SeoHttp;
+  now?: () => Date;
+  /** Builds an account's sources from its connections (tests replace it). */
+  sources?: (c: Connections) => ReportSources;
+}
+
+export const WHO = "Reports & alerts";
+/** A report counts as sent for the week once this long has passed since the last one. */
+const WEEKLY_GAP_MS = 5 * 86_400_000;
+/** Alerts are checked about once a day. */
+const ALERTS_GAP_MS = 20 * 3_600_000;
+const PARALLEL = 3;
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 500);
+
+function sources(d: JobDeps, c: Connections): ReportSources {
+  return d.sources ? d.sources(c) : sourcesFor(c, d.config);
+}
+
+export type SendResult = { ok: true } | { ok: false; error: string };
+
+/** Builds and emails one account's weekly report to its own address. */
+export async function sendWeeklyReport(d: JobDeps, accountId: string, opts: { manual?: boolean } = {}): Promise<SendResult> {
+  const now = d.now?.() ?? new Date();
+  const account = await d.store.account(accountId);
+  if (!account?.verified) return { ok: false, error: "The account isn't confirmed." };
+  const target = opts.manual ? "weekly report (sent by hand)" : "weekly report";
+  const fail = async (error: string): Promise<SendResult> => {
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target, outcome: "failed", error });
+    return { ok: false, error };
+  };
+  if (!d.mailer) return fail("Email isn't set up on this server (SMTP), so reports can't be sent.");
+  try {
+    const report = await collectWeekly(sources(d, await d.store.connections(accountId)), now);
+    if (report.sections.every((s) => s.problem)) return fail("Nothing to report yet: connect Google or Instagram first.");
+    const mail = reportEmail(report, d.config.publicUrl);
+    await d.mailer.send(account.email, mail.subject, mail.text);
+    const missing = report.sections.filter((s) => s.problem).map((s) => s.title);
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target, outcome: "applied", params: { to: account.email, ...(missing.length ? { left_out: missing } : {}) } });
+    return { ok: true };
+  } catch (e) {
+    return fail(message(e));
+  }
+}
+
+/** Runs one account's SEO checks and emails it only the alerts that are new. */
+export async function runAccountAlerts(d: JobDeps, accountId: string, skipSlow = false): Promise<{ sent: number; error?: string }> {
+  const now = d.now?.() ?? new Date();
+  const account = await d.store.account(accountId);
+  if (!account?.verified) return { sent: 0, error: "The account isn't confirmed." };
+  const row = await d.store.reports(accountId);
+  const c = await d.store.connections(accountId);
+  const s = sources(d, c);
+  const result = await checkAlerts(row.settings, row.state, { ...s, http: d.http ?? defaultHttp(), pagespeedKey: c.pagespeed?.apiKey }, now, skipSlow);
+  const problems = result.problems.length ? result.problems.join(" | ").slice(0, 900) : null;
+  if (!result.alerts.length) {
+    await d.store.saveAlertState(accountId, result.state);
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target: "SEO checks", outcome: problems ? "failed" : "read", params: { alerts: 0 }, error: problems });
+    return { sent: 0, error: problems ?? undefined };
+  }
+  if (!d.mailer) {
+    // Keep the old state, so these alerts go out once email works.
+    await d.store.saveAlertState(accountId, row.state);
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target: "SEO alerts", outcome: "failed", error: "Email isn't set up on this server (SMTP), so alerts can't be sent." });
+    return { sent: 0, error: "no mailer" };
+  }
+  const site = s.site ? new URL(s.site).hostname : "your website";
+  const mail = alertEmail(site, result.alerts, d.config.publicUrl);
+  try {
+    await d.mailer.send(account.email, mail.subject, mail.text);
+  } catch (e) {
+    // The old state is kept, so the same alerts are tried again at the next check.
+    await d.store.saveAlertState(accountId, row.state);
+    await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target: "SEO alerts", outcome: "failed", error: message(e) });
+    return { sent: 0, error: message(e) };
+  }
+  await d.store.saveAlertState(accountId, result.state);
+  await d.store.log(accountId, {
+    who: WHO,
+    tool: null,
+    resource: "reports",
+    target: "SEO alerts",
+    outcome: "applied",
+    params: { to: account.email, alerts: result.alerts.length, kinds: [...new Set(result.alerts.map((a) => a.kind))] },
+    error: problems,
+  });
+  return { sent: result.alerts.length };
+}
+
+export interface RunSummary {
+  reports: { sent: number; failed: number };
+  alerts: { checked: number; sent: number; failed: number };
+  /** Accounts still due when the time ran out; they go first next run. */
+  left: number;
+}
+
+/** Runs `work` over `items`, a few at a time, starting nothing new once `stop()` says so. Returns how many were not started. */
+async function pool<T>(items: T[], stop: () => boolean, work: (item: T) => Promise<void>): Promise<number> {
+  let next = 0;
+  const lane = async () => {
+    while (next < items.length && !stop()) await work(items[next++]);
+  };
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, lane));
+  return items.length - next;
+}
+
+/**
+ * One run of the job. `budgetMs` is how long it may keep starting accounts;
+ * PageSpeed (10 to 40 seconds a page) is left out for accounts started near the end.
+ */
+export async function runDue(d: JobDeps, budgetMs: number): Promise<RunSummary> {
+  const started = Date.now();
+  const left = () => budgetMs - (Date.now() - started);
+  const now = d.now?.() ?? new Date();
+  const summary: RunSummary = { reports: { sent: 0, failed: 0 }, alerts: { checked: 0, sent: 0, failed: 0 }, left: 0 };
+
+  // Weekly reports: due on the account's chosen day (UTC), once a week.
+  const dueWeekly: string[] = [];
+  for (const id of await d.store.dueReports("weekly", new Date(now.getTime() - WEEKLY_GAP_MS), 1000)) {
+    if ((await d.store.reports(id)).settings.weekly.weekday === now.getUTCDay()) dueWeekly.push(id);
+  }
+  summary.left += await pool(dueWeekly, () => left() <= 0, async (id) => {
+    const r = await sendWeeklyReport(d, id);
+    // Stamped either way, so a failing account doesn't block the others or retry all day.
+    await d.store.markReportSent(id);
+    if (r.ok) summary.reports.sent++;
+    else summary.reports.failed++;
+  });
+
+  const dueAlerts = await d.store.dueReports("alerts", new Date(now.getTime() - ALERTS_GAP_MS), 1000);
+  summary.left += await pool(dueAlerts, () => left() <= 0, async (id) => {
+    try {
+      const r = await runAccountAlerts(d, id, left() < 70_000);
+      summary.alerts.checked++;
+      summary.alerts.sent += r.sent;
+      if (r.error) summary.alerts.failed++;
+    } catch (e) {
+      summary.alerts.failed++;
+      await d.store.saveAlertState(id, (await d.store.reports(id)).state).catch(() => undefined);
+      await d.store.log(id, { who: WHO, tool: null, resource: "reports", target: "SEO checks", outcome: "failed", error: message(e) });
+    }
+  });
+  return summary;
+}
