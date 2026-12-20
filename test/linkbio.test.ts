@@ -255,8 +255,14 @@ describe("link-in-bio pages and clicks", () => {
     await get("/l/acme", { referer: "https://www.instagram.com/acme/", "x-vercel-ip-country": "in", "x-forwarded-for": "203.0.113.9" });
     const click = await get(`/l/acme/${shop.id}?s=instagram.com&url=https://evil.io&next=https://evil.io`, { "x-forwarded-for": "203.0.113.9" });
     expect(click.status).toBe(302);
-    expect(click.headers.get("location")).toBe("https://acme.io/shop");
+    // Tagged for the post-to-sale report, which reads link_<id> back as this bio link.
+    expect(click.headers.get("location")).toBe(`https://acme.io/shop?utm_source=instagram&utm_medium=bio&utm_campaign=sw_bio&utm_content=link_${shop.id}`);
     expect(click.headers.get("cache-control")).toBe("no-store");
+    // A link that already has its own UTM tags keeps them as written.
+    await post("/links/add", { title: "Sale", url: "https://acme.io/sale?utm_source=newsletter&utm_medium=email" }, cookie);
+    const sale = (await bio.links(a.id)).find((l) => l.title === "Sale")!;
+    // Asked as a bot, so the click counts checked below stay as they are.
+    expect((await get(`/l/acme/${sale.id}`, { "user-agent": "Googlebot/2.1" })).headers.get("location")).toBe("https://acme.io/sale?utm_source=newsletter&utm_medium=email");
     // Another page's link under this handle, a made-up id, or a path trick: no redirect.
     expect((await get(`/l/acme/${bravo.id}`)).status).toBe(404);
     expect((await get("/l/acme/AAAAAAAAAAAA")).status).toBe(404);

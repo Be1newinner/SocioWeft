@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { bioUtm, tagUrl } from "../attribution/utm.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Account, ExternalStore } from "../external/store.js";
 import { bioEditorPage, bioNotFoundPage, publicBioPage, type EditorView } from "./pages.js";
@@ -123,7 +124,8 @@ export async function handleBioPublic(req: IncomingMessage, res: ServerResponse,
     return true;
   }
   await count(target.accountId, "click", id, cleanSource(query.get("s")));
-  res.writeHead(302, { location: url, "cache-control": "no-store", "referrer-policy": "origin", "x-robots-tag": "noindex", "x-content-type-options": "nosniff" }).end();
+  // UTM tags (src/attribution/utm.ts) so the post-to-sale report can credit this bio link; a link with its own utm_ tags keeps them.
+  res.writeHead(302, { location: tagUrl(url, bioUtm(id)), "cache-control": "no-store", "referrer-policy": "origin", "x-robots-tag": "noindex", "x-content-type-options": "nosniff" }).end();
   return true;
 }
 
