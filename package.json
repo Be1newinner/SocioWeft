@@ -15,6 +15,7 @@
     "db:migrate": "tsx --env-file=.env scripts/migrate.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.23.0",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@vercel/functions": "^3.13.0",
     "nodemailer": "^7.0.13",

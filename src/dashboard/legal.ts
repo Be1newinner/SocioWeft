@@ -103,6 +103,7 @@ export function privacyPage(o: LegalOpts): string {
 <ul>
 <li>The services you connect: Google, Microsoft (Bing Webmaster Tools, Clarity), DataForSEO, and Meta (Instagram, Facebook, Meta Ads). Paid DataForSEO calls are billed to your own DataForSEO account.</li>
 <li>Our hosting: Vercel (the app), our own PostgreSQL database server (accounts, encrypted connections, log), Upstash (Redis) and our email provider (sign-up, reset and contact emails).</li>
+<li>Anthropic (the Claude API), only when you use the post scheduler's caption helper: we send it what you wrote about the post, the caption in the form and the captions of your best recent Instagram posts, to draft captions. Nothing else goes to it.</li>
 <li>Nobody else. We don't sell or rent personal data. We may disclose data if the law requires it.</li>
 </ul>
 

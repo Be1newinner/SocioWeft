@@ -3,6 +3,8 @@ import { APP, appShell, esc } from "./pages.js";
 import { CAPTION_MAX, TIME_ZONES, utcToZoned } from "../automation/publisher.js";
 import { LEAD_STATUSES, type Contact, type LeadStatus, type SavedReply, type ScheduledPost } from "../automation/scheduleInboxStore.js";
 import { windowOpen, type Conversation, type Message, type PostWithComments } from "../instagram/inbox.js";
+import { ASSIST_STYLE, assistHidden, captionHelper, defaultSubmit, timesBlock } from "./schedulerAssistPages.js";
+import type { AssistView } from "./schedulerAssist.js";
 
 /**
  * Pages of the Automation section for Instagram: the post scheduler and the
@@ -81,7 +83,7 @@ details[open] summary{margin-bottom:8px}
 `;
 
 function shell(title: string, account: Account, active: "scheduler" | "inbox", inner: string): string {
-  return appShell({ account, active: active === "scheduler" ? "automation-scheduler" : "automation-inbox", title: `${title} · ${APP}`, main: `<style>${SCHEDULER_INBOX_STYLE}</style><div class="amain">${inner}</div>` });
+  return appShell({ account, active: active === "scheduler" ? "automation-scheduler" : "automation-inbox", title: `${title} · ${APP}`, main: `<style>${SCHEDULER_INBOX_STYLE}${active === "scheduler" ? ASSIST_STYLE : ""}</style><div class="amain">${inner}</div>` });
 }
 
 const ICON_OK = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -138,6 +140,8 @@ export interface SchedulerView {
   /** A day picked on the calendar, YYYY-MM-DD. */
   day?: string | null;
   cronReady: boolean;
+  /** Best posting times and the caption helper (src/dashboard/schedulerAssist.ts). */
+  assist?: AssistView;
   notice?: string | null;
   error?: string | null;
   now: number;
@@ -202,11 +206,13 @@ function postForm(v: SchedulerView): string {
   return `<section class="card" id="form" aria-labelledby="form-title">
     <div><h2 id="form-title">${e ? "Change the scheduled post" : "Schedule a post"}</h2><p class="small soft" style="margin-top:4px">Posts as @${esc(v.username)}. Instagram downloads the media from its link, so each link must be public: your website, a CDN, S3 or Cloudinary. Photos must be JPEG; reels and videos MP4 (H.264, up to 15 minutes for reels).</p></div>
     <form method="post" action="/automation/instagram/scheduler/save" style="display:grid;gap:14px">
-      ${e ? `<input type="hidden" name="id" value="${esc(e.id)}">` : ""}<input type="hidden" name="m" value="${esc(v.month)}">
+      ${defaultSubmit()}${assistHidden(v.assist)}${e ? `<input type="hidden" name="id" value="${esc(e.id)}">` : ""}<input type="hidden" name="m" value="${esc(v.month)}">
       <fieldset><legend>What to post</legend><div class="radios" style="margin-top:6px">${kindRadio("image", "Photo")}${kindRadio("reel", "Reel")}${kindRadio("carousel", "Carousel")}${kindRadio("story", "Story")}</div></fieldset>
       ${field("Media links", `<textarea name="media" rows="4" required placeholder="https://cdn.yoursite.com/launch.jpg">${esc(media)}</textarea>`, "one https:// link per line; a carousel takes 2 to 10, and a video in a carousel or story can start with <span class=\"mono\">video:</span>")}
       ${field("Caption", `<textarea name="caption" rows="5" maxlength="${CAPTION_MAX}" placeholder="Write the caption, with up to 30 hashtags">${esc(caption)}</textarea>`, `up to ${CAPTION_MAX} characters; stories have none`)}
+      ${captionHelper(v.assist, v.username)}
       <div class="fields">${field("Date and time", `<input type="datetime-local" name="when" value="${esc(whenValue)}">`)}${field("Time zone", `<select name="tz">${zones}</select>`)}</div>
+      ${timesBlock(v.assist, v.now)}
       <label class="inline"><input type="checkbox" name="share_to_feed" value="1"${share ? " checked" : ""}> Also show reels in the main feed</label>
       <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="submit" name="now" value="0">${e ? "Save changes" : "Schedule"}</button><button class="btn" type="submit" name="now" value="1">Publish now</button>${e ? `<a class="btn" href="/automation/instagram/scheduler?m=${v.month}&amp;tz=${encodeURIComponent(v.tz)}">Stop editing</a>` : ""}</div>
       <p class="small soft">Scheduled posts go out within a few minutes of their time. Instagram allows 100 posts in 24 hours per account; a post past the limit waits for room.</p>
