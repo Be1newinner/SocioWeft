@@ -2,8 +2,10 @@
  * What the app does, in plain words, for the public site (home, /features,
  * llms.txt). One list, so every page says the same thing.
  *
- * `live: false` marks features still in review (open pull requests); they
- * show a "Coming soon" label. Set `live: true` when the feature ships.
+ * `live: false` marks features still in review; they show a "Coming soon"
+ * label. Set `live: true` when the feature ships. Today these are the ones in
+ * PR #4 (link-in-bio, and the rank tracker, Google Business Profile, PDF
+ * reports and workspaces being added to it).
  */
 
 export type AreaId = "instagram" | "search" | "reports" | "assistant" | "teams";
@@ -89,7 +91,7 @@ export const FEATURES: Feature[] = [
     title: "Caption and hashtag helper",
     outcome: "Get caption drafts, hashtags and the best times to post, based on how your own posts have done.",
     points: ["Three drafts to pick from or edit", "Best posting times from your own results", "Nothing is posted until you schedule it"],
-    live: false,
+    live: true,
   },
   {
     id: "link-in-bio",
