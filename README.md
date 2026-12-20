@@ -4,7 +4,7 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 86 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
+uses 88 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
 at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
 the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
@@ -158,7 +158,7 @@ MCP.
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
-   | `CRON_SECRET` | Optional: protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/reports` (weekly reports and SEO alerts, which stay off without it) |
+   | `CRON_SECRET` | Protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/competitors` (daily competitor snapshots) and `/api/cron/reports` (weekly reports and SEO alerts; required for those, at least 16 characters). Vercel Cron sends it as `Authorization: Bearer` by itself |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
@@ -232,6 +232,50 @@ and comments themselves stay at Instagram and are read live when the inbox
 opens, so the inbox needs no webhook; `/api/meta-webhook` stays the only one,
 for the auto-reply rules. Messages go out through the
 Facebook Page linked to the Instagram account, with that Page's token.
+
+## AI visibility (Insights > AI visibility)
+
+Tracks whether AI answers name the account's brand when buyers ask its
+prompts, every day or less often, through the account's own DataForSEO.
+
+- **Prompts:** up to 50 per account, the way a buyer would ask ("best SEO
+  agency in Delhi"), added on the page or with the `ai_visibility_prompts` tool.
+- **Engines:** ChatGPT and Gemini (DataForSEO's LLM Scraper, the answer a
+  person sees in the app, with its sources) and Google AI Overviews (Google's
+  results page with `load_async_ai_overview`). The LLM Scraper takes only
+  ChatGPT and Gemini, and Perplexity is only in DataForSEO's live, token-priced
+  LLM Responses API, so it isn't offered.
+- **What's saved per answer:** whether the brand is named and its place among
+  the brands named (brand plus up to 10 competitors), whether its site is
+  cited and at which source, the same for each competitor, the cited sites and
+  a short excerpt. The page shows mention rate, average place and cited rate
+  over 7, 30 or 90 days against the period before, a chart by day, a table by
+  engine, competitors side by side, the most cited sites and each prompt's
+  latest answer; `ai_visibility` gives Claude the same.
+- **Cost:** every check queues each prompt on each engine in DataForSEO's
+  standard queue: about $0.0012 a prompt per engine (Google's AI Overview:
+  $0.0006 plus $0.0006, refunded when no AI Overview loads; list prices read
+  December 2026). The page shows the cost of one check and of a month before
+  tracking can be turned on, and turning on only works at the cost shown. The
+  account picks the engines, how often (every day, 2 or 3 days, or weekly)
+  and an optional monthly cap; accounts without DataForSEO or a website are
+  skipped. Each check's real charge is saved and the month's spend is shown.
+
+**Daily job.** `api/cron/ai-visibility.ts`, a Vercel cron at 01:15 UTC
+(`vercel.json`; the free plan allows daily crons), needs `CRON_SECRET` (16+
+characters). Each run first fetches the answers queued earlier (free) and then
+queues the checks that are due. DataForSEO takes up to 45 minutes to answer, so
+a check is scored on the next run, or as soon as someone opens the page or
+asks Claude, which fetch finished answers too. Each account is marked as
+checked for the day before anything is queued, so overlapping runs never pay
+twice; calling the job more often is safe and only fetches answers sooner.
+A run where DataForSEO refuses everything (for example an empty balance) is
+tried again the next day.
+
+**Where it's kept.** Postgres tables `mcpx_aivis_settings`,
+`mcpx_aivis_prompts` and `mcpx_aivis_checks` (`src/aivis/store.ts`, also run by
+`pnpm db:migrate`), deleted with the account; checks older than 400 days are
+removed.
 
 ## Tools
 
@@ -486,6 +530,67 @@ account's activity log as "Reports & alerts". On a Hobby plan without Fluid
 Compute the limit is 60 seconds: lower `maxDuration` and `CRON_MAX_SECONDS` in
 `src/reports/cron.ts` to match.
 
+## Competitor tracking
+
+Insights > Competitors on the dashboard. Each account follows up to 10 rival
+Instagram **Business or Creator** accounts (personal and private accounts
+can't be read) and sees their followers, follower change over 7 and 30 days,
+posts in 30 days and engagement rate, with charts and their best and latest
+posts. Engagement rate is the average likes plus comments over the latest 12
+posts, as a share of followers; where an account hides likes, only comments
+count and the page says so.
+
+- **Data:** the Graph API's `business_discovery` field, on the account's own
+  connected Instagram (`instagram_basic` is enough). One call per competitor
+  per day; it counts against that Instagram account's hourly Graph limit.
+- **Daily job:** `GET /api/cron/competitors` with
+  `Authorization: Bearer <CRON_SECRET>`. `vercel.json` runs it daily at 00:30
+  UTC (06:00 IST), which Hobby plans allow. Each run works in small batches
+  for up to 45 seconds; each competitor is tried once per UTC day, so if a run
+  stops early, calling it again (more often on Pro, or from an outside
+  scheduler) finishes the rest and does nothing else.
+- **Now:** adding an account takes its first snapshot at once, and Refresh
+  takes a new one (twice an hour at most per competitor).
+- **Tables:** `mcpx_competitors`, `mcpx_competitor_snapshots` (one row per
+  day, about a year kept) and `mcpx_competitor_posts` (the newest 60), in
+  `src/competitors/schema.ts`. They go when the account is deleted.
+- **In Claude:** `ig_competitors`, `ig_competitor_history` and
+  `ig_competitor_track` (adds or removes a tracked account; posts nothing).
+
+## Post conversions (Insights > Post conversions)
+
+Which Instagram posts, DM automations and bio links led to visits, key
+events and revenue in the account's GA4 property (read only, the same
+Google connection). It works from UTM tags, one convention everywhere
+(`src/attribution/utm.ts`):
+
+| Tag | Value |
+|---|---|
+| `utm_source` | `instagram` |
+| `utm_medium` | `dm`, `bio`, `story` or `social` |
+| `utm_campaign` | `post_<media id>` when the link belongs to one post, else `sw_<medium>` |
+| `utm_content` | `rule_<id>` (a DM automation), `link_<id>` (a bio link) or a short label |
+
+Link buttons in DM automations get these tags when the DM is sent; a link
+the user already tagged with any `utm_` parameter stays as it is. A rule
+for exactly one post (or "next post", once bound) credits that post. The
+page also makes tracked links for story stickers and other places.
+
+The report reads GA4 sessions whose source is Instagram (`instagram`,
+`l.instagram.com`, `ig`…), by `sessionSource/Medium/CampaignName/ManualAdContent`
+(or the `firstUser…` versions), with sessions, users, engaged sessions, key
+events (all, or one such as `purchase`), transactions and revenue, then joins
+the posts (caption, link, thumbnail) and reach for the top posts.
+
+| Tool | What it does |
+|---|---|
+| `ig_conversions` | The report: totals (tagged, tagged by hand, untagged), by post, by DM automation or bio link, by medium |
+| `utm_link` | Adds the tags to a link, tied to a post if given; no outside call |
+
+What it can't show: visits from untagged links can't be traced to a post;
+purchases finished later in another browser than Instagram's in-app browser
+usually count as direct; revenue needs GA4 ecommerce purchase events.
+
 ## Run locally
 
 ```bash
@@ -510,7 +615,7 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 86 tools |
+| `src/tools.ts` | Builds the server with all 88 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
@@ -526,6 +631,8 @@ to the OAuth client.
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `src/competitors/`, `src/competitorTools.ts`, `api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
+| `src/aivis/`, `src/aiVisibilityTools.ts`, `api/cron/ai-visibility.ts` | AI visibility: engines and costs (`engines.ts`), scoring (`score.ts`), tables (`store.ts`), daily job (`job.ts`, `cron.ts`), reports (`report.ts`), page (`page.ts`, `routes.ts`) and its two tools |
 | `api/cron/reports.ts`, `src/reports/` | Weekly report emails and SEO alerts: the daily job (`cron.ts`, `run.ts`), data (`collect.ts`), checks (`alerts.ts`), emails (`email.ts`), settings (`settings.ts`) |
 | `src/dashboard/reports.ts`, `reportsRoutes.ts` | The Reports & alerts settings section and its form routes |
 | `src/local.ts` | Plain Node server for local runs or a VPS |
