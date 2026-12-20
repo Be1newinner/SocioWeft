@@ -4,6 +4,9 @@ import type { FetchLike } from "../gate.js";
 import { ScheduleInboxStore, LEAD_STATUSES, MAX_SAVED_REPLIES, type LeadStatus } from "../automation/scheduleInboxStore.js";
 import { checkPost, publishPostNow, validTimeZone, type PublishDeps } from "../automation/publisher.js";
 import { GraphClient } from "../instagram/graph.js";
+import { keyBelongsTo, openMediaStorage, PRIVATE_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
+import { UPLOAD_SCRIPT } from "../media/uploadScript.js";
+import { qstashConfigured } from "../queue/qstash.js";
 import {
   fillTemplate,
   getConversation,
@@ -36,7 +39,10 @@ export interface SchedulerInboxContext {
   account: Account;
   store: ExternalStore;
   config: DashboardConfig;
-  render: (status: number, body: string) => void;
+  /** headers replace the page's default ones (the scheduler loosens its Content-Security-Policy for uploads). */
+  render: (status: number, body: string, headers?: Record<string, string>) => void;
+  /** Any other response: the upload script, an upload ticket as JSON. */
+  send?: (status: number, contentType: string, body: string) => void;
   go: (to: string) => void;
   fetch?: FetchLike;
   /** Tests pass their own; else one per database pool. */
@@ -45,7 +51,17 @@ export interface SchedulerInboxContext {
   sleep?: (ms: number) => Promise<void>;
   /** Caption drafting; tests pass their own. Default: Claude when ANTHROPIC_API_KEY is set, else off. */
   drafter?: Drafter | null;
+  /** Media uploads (src/media/storage.ts); tests pass their own. Default: from the environment, null when not set up. */
+  media?: MediaStorage | null;
 }
+
+/** Uploads per account per hour. */
+const UPLOADS_PER_HOUR = 60;
+
+/** The dashboard's policy plus the app's own scripts and the bucket, for the scheduler's upload button. */
+const uploadCsp = (bucketOrigin: string) => ({
+  "content-security-policy": `default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; script-src 'self'; connect-src 'self' ${bucketOrigin}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+});
 
 const NOTICES: Record<string, string> = {
   scheduled: "Post scheduled.",
@@ -112,7 +128,46 @@ export async function handleSchedulerInbox(ctx: SchedulerInboxContext): Promise<
 async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, automation: ScheduleInboxStore, now: () => number, who: string, val: (k: string, max?: number) => string): Promise<boolean> {
   const { route, method, query, form: f, account, store, config } = ctx;
   const base = "/automation/instagram/scheduler";
-  const publishDeps: PublishDeps = { automation, store, meta: config.meta, client: () => user, now };
+  const storage = ctx.media !== undefined ? ctx.media : openMediaStorage();
+  const publishDeps: PublishDeps = { automation, store, meta: config.meta, client: () => user, now, media: storage };
+  const sendJson = (status: number, body: unknown) => (ctx.send ? ctx.send(status, "application/json", JSON.stringify(body)) : ctx.render(status, JSON.stringify(body)));
+
+  // Media uploads: the button's script, a signed upload link, and the owner's preview of a private file.
+  if (route === "automation/instagram/scheduler/upload.js" && method === "GET") {
+    if (ctx.send) ctx.send(200, "text/javascript; charset=utf-8", UPLOAD_SCRIPT);
+    else ctx.render(404, "");
+    return true;
+  }
+  if (route === "automation/instagram/scheduler/upload" && method === "POST") {
+    if (!storage) {
+      sendJson(503, { error: "File uploads aren't set up on this server. Paste a public link instead." });
+      return true;
+    }
+    if (!(await store.underLimit(`media:upload:${account.id}`, UPLOADS_PER_HOUR, 3600))) {
+      sendJson(429, { error: "Too many uploads in an hour. Wait a bit and try again." });
+      return true;
+    }
+    const t = await storage.ticket(account.id, { name: val("name", 200), type: val("type", 100), size: Number(val("size", 20)) });
+    if ("error" in t) {
+      sendJson(400, t);
+      return true;
+    }
+    await store.log(account.id, { who, tool: null, resource: "instagram", target: "media upload", outcome: "applied", params: { key: t.key, bytes: Number(val("size", 20)) } });
+    {
+      sendJson(200, t);
+      return true;
+    }
+  }
+  const mediaPrefix = PRIVATE_MEDIA_PATH.slice(1);
+  if (route.startsWith(mediaPrefix) && method === "GET") {
+    const key = route.slice(mediaPrefix.length);
+    if (!storage || !keyBelongsTo(key, account.id)) {
+      ctx.render(404, "Not found");
+      return true;
+    }
+    ctx.go(await storage.preview(key));
+    return true;
+  }
 
   const drafter = ctx.drafter !== undefined ? ctx.drafter : serverDrafter();
   const view = async (extra: { error?: string; values?: Record<string, unknown>; editingId?: string; assist?: AssistView }, status = 200) => {
@@ -145,13 +200,15 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
         editing: editing && editing.status !== "published" && editing.status !== "cancelled" ? editing : null,
         values: extra.values as never,
         day: day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null,
-        cronReady: Boolean(process.env.CRON_SECRET?.trim()),
+        cronReady: Boolean(process.env.CRON_SECRET?.trim()) || qstashConfigured(),
+        uploads: Boolean(storage),
         // Helper results ride along in the form, so a failed save keeps them.
         assist: extra.assist ?? (method === "POST" ? carriedAssist(f, Boolean(drafter)) : { on: Boolean(drafter) }),
         notice: NOTICES[query.get("n") ?? ""],
         error: extra.error ?? (query.get("e") === "failed" ? "Instagram didn't publish the post. The reason is under Waiting and failed; fix it and press Retry now." : undefined),
         now: now(),
       }),
+      storage ? uploadCsp(storage.origin()) : undefined,
     );
     return true;
   };

@@ -6,6 +6,8 @@ import { CounterLimiter, UpstashLimiter } from "../src/external/ratelimit.js";
 import { MemoryRedis } from "../src/external/redis.js";
 import { ExternalStore, Sealer, type Db } from "../src/external/store.js";
 import { RankStore } from "../src/ranks/store.js";
+import { setDepsForTests } from "../src/handler.js";
+import { POST as jobsEndpoint } from "../api/jobs.js";
 import { dueAccounts, MAX_PARTS, runJob } from "../src/queue/jobs.js";
 import { deferToQStash, parseJobMessage, readQueueConfig, verifyQStashSignature, type OutgoingMessage, type Queue } from "../src/queue/qstash.js";
 
@@ -151,5 +153,31 @@ describe("rate limits", () => {
     const store = newStore();
     expect(await store.underLimit("x", 1, 60)).toBe(true);
     expect(await store.underLimit("x", 1, 60)).toBe(false);
+  });
+});
+
+describe("POST /api/jobs", () => {
+  const url = "https://app.example.com/api/jobs";
+  const call = (body: string, headers: Record<string, string>) => jobsEndpoint(new Request(url, { method: "POST", body, headers }));
+
+  it("runs a signed job once, and refuses unsigned or replayed calls", async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, ENV, { CRON_SECRET: "c".repeat(32) });
+    try {
+      setDepsForTests({ store: newStore(), config: config(), mailer: null });
+      const body = '{"job":"automation"}';
+      const sig = sign("sig_current", url, body);
+      const ok = await call(body, { "upstash-signature": sig });
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toMatchObject({ job: "automation", ran: 0 });
+      expect(await (await call(body, { "upstash-signature": sig })).json()).toMatchObject({ skipped: expect.any(String) });
+      expect((await call(body, { "upstash-signature": sign("wrong", url, body) })).status).toBe(401);
+      expect((await call(body, {})).status).toBe(401);
+      expect((await call(body, { authorization: `Bearer ${"c".repeat(32)}` })).status).toBe(200);
+      expect((await call('{"job":"nope"}', { authorization: `Bearer ${"c".repeat(32)}` })).status).toBe(400);
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
   });
 });

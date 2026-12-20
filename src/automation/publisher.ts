@@ -1,6 +1,7 @@
 import type { ExternalStore } from "../external/store.js";
 import { GraphClient, GraphError, type MetaApp } from "../instagram/graph.js";
 import type { ScheduleInboxStore, MediaItem, NewPost, PostKind, ScheduledPost } from "./scheduleInboxStore.js";
+import { openMediaStorage, type MediaStorage } from "../media/storage.js";
 
 /**
  * The post scheduler: checks a post before it is queued, and publishes queued
@@ -177,6 +178,8 @@ export interface PublishDeps {
   /** Builds the Graph client for a token (tests replace it). */
   client?: (token: string) => GraphClient;
   now?: () => number;
+  /** Uploaded media (src/media/storage.ts); undefined reads it from the environment, null means none. */
+  media?: MediaStorage | null;
 }
 
 export type StepResult = "published" | "waiting" | "failed" | "skipped";
@@ -187,21 +190,28 @@ const statusOf = async (c: GraphClient, id: string) => {
 };
 
 /** Makes the container(s) for a post. Returns the container id, or null while carousel items are still processing. */
-async function makeContainer(c: GraphClient, p: ScheduledPost, save: (patch: { children?: string[] | null; containerId?: string | null }) => Promise<void>): Promise<string | null> {
+async function makeContainer(
+  c: GraphClient,
+  p: ScheduledPost,
+  save: (patch: { children?: string[] | null; containerId?: string | null }) => Promise<void>,
+  /** An uploaded file's link becomes one Instagram can download (a signed link for a private bucket). */
+  resolve: (url: string) => Promise<string>,
+): Promise<string | null> {
   const ig = `/${p.igUserId}`;
   const caption = p.caption || undefined;
-  if (p.kind === "image") return (await c.post<{ id: string }>(`${ig}/media`, { image_url: p.media[0].url, caption })).id;
+  const media = async () => Promise.all(p.media.map(async (m) => ({ ...m, url: await resolve(m.url) })));
+  if (p.kind === "image") return (await c.post<{ id: string }>(`${ig}/media`, { image_url: (await media())[0].url, caption })).id;
   if (p.kind === "reel")
-    return (await c.post<{ id: string }>(`${ig}/media`, { media_type: "REELS", video_url: p.media[0].url, caption, share_to_feed: String(p.shareToFeed) })).id;
+    return (await c.post<{ id: string }>(`${ig}/media`, { media_type: "REELS", video_url: (await media())[0].url, caption, share_to_feed: String(p.shareToFeed) })).id;
   if (p.kind === "story") {
-    const m = p.media[0];
+    const m = (await media())[0];
     return (await c.post<{ id: string }>(`${ig}/media`, m.type === "video" ? { media_type: "STORIES", video_url: m.url } : { media_type: "STORIES", image_url: m.url })).id;
   }
   // Carousel: one container per item first, then the carousel once every item is ready.
   let children = p.children;
   if (!children?.length) {
     children = [];
-    for (const m of p.media) {
+    for (const m of await media()) {
       const params = m.type === "video" ? { media_type: "VIDEO", video_url: m.url, is_carousel_item: "true" } : { image_url: m.url, is_carousel_item: "true" };
       children.push((await c.post<{ id: string }>(`${ig}/media`, params)).id);
     }
@@ -247,7 +257,14 @@ export async function stepPost(p: ScheduledPost, deps: PublishDeps): Promise<Ste
   try {
     let container = p.containerId;
     if (!container) {
-      container = await makeContainer(c, p, (patch) => automation.savePost(p.id, { ...patch, status: "processing", attempts: p.attempts }));
+      const storage = deps.media === undefined ? openMediaStorage() : deps.media;
+      const owner = p.accountId;
+      container = await makeContainer(
+        c,
+        p,
+        (patch) => automation.savePost(p.id, { ...patch, status: "processing", attempts: p.attempts }),
+        (url) => (storage ? storage.forInstagram(url, owner) : Promise.resolve(url)),
+      );
       if (!container) {
         await automation.savePost(p.id, { status: "processing", note: "Instagram is processing the carousel's videos.", attempts: 0 });
         return "waiting";

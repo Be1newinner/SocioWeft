@@ -636,7 +636,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
 
   // Automation > Instagram: the post scheduler and the inbox (src/dashboard/schedulerInbox.ts).
-  if (route.startsWith("automation") && (await handleSchedulerInbox({ route, method, query, form: f, account, store, config, render: (status, body) => html(res, status, body), go: (to) => redirect(res, to), fetch: deps.fetch }))) return;
+  if (route.startsWith("automation") && (await handleSchedulerInbox({ route, method, query, form: f, account, store, config, render: (status, body, headers) => html(res, status, body, headers), send: (status, type, body) => void res.writeHead(status, { ...SECURITY_HEADERS, "content-type": type }).end(body), go: (to) => redirect(res, to), fetch: deps.fetch }))) return;
 
   // Weekly report email and SEO alerts.
   const reported = await handleReportsRoute(route, method, raw, { store, config, mailer, account, who });

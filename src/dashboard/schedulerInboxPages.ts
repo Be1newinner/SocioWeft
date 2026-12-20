@@ -140,6 +140,8 @@ export interface SchedulerView {
   /** A day picked on the calendar, YYYY-MM-DD. */
   day?: string | null;
   cronReady: boolean;
+  /** File uploads are set up (src/media/storage.ts): the form shows an upload button. */
+  uploads?: boolean;
   /** Best posting times and the caption helper (src/dashboard/schedulerAssist.ts). */
   assist?: AssistView;
   notice?: string | null;
@@ -209,6 +211,7 @@ function postForm(v: SchedulerView): string {
       ${defaultSubmit()}${assistHidden(v.assist)}${e ? `<input type="hidden" name="id" value="${esc(e.id)}">` : ""}<input type="hidden" name="m" value="${esc(v.month)}">
       <fieldset><legend>What to post</legend><div class="radios" style="margin-top:6px">${kindRadio("image", "Photo")}${kindRadio("reel", "Reel")}${kindRadio("carousel", "Carousel")}${kindRadio("story", "Story")}</div></fieldset>
       ${field("Media links", `<textarea name="media" rows="4" required placeholder="https://cdn.yoursite.com/launch.jpg">${esc(media)}</textarea>`, "one https:// link per line; a carousel takes 2 to 10, and a video in a carousel or story can start with <span class=\"mono\">video:</span>")}
+      ${v.uploads ? uploadBlock() : ""}
       ${field("Caption", `<textarea name="caption" rows="5" maxlength="${CAPTION_MAX}" placeholder="Write the caption, with up to 30 hashtags">${esc(caption)}</textarea>`, `up to ${CAPTION_MAX} characters; stories have none`)}
       ${captionHelper(v.assist, v.username)}
       <div class="fields">${field("Date and time", `<input type="datetime-local" name="when" value="${esc(whenValue)}">`)}${field("Time zone", `<select name="tz">${zones}</select>`)}</div>
@@ -217,6 +220,15 @@ function postForm(v: SchedulerView): string {
       <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="submit" name="now" value="0">${e ? "Save changes" : "Schedule"}</button><button class="btn" type="submit" name="now" value="1">Publish now</button>${e ? `<a class="btn" href="/automation/instagram/scheduler?m=${v.month}&amp;tz=${encodeURIComponent(v.tz)}">Stop editing</a>` : ""}</div>
       <p class="small soft">Scheduled posts go out within a few minutes of their time. Instagram allows 100 posts in 24 hours per account; a post past the limit waits for room.</p>
     </form></section>`;
+}
+
+/** The upload button: hidden until its script runs, which then adds each uploaded file's link to the box above. */
+function uploadBlock(): string {
+  return `<div id="upload" data-endpoint="/automation/instagram/scheduler/upload" hidden><div style="display:grid;gap:6px">
+      <span class="small">Or upload from your device: JPEG photos up to 8 MB, MP4 or MOV videos up to 300 MB</span>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><input type="file" id="upload-file" accept="image/jpeg,video/mp4,video/quicktime" multiple><button class="btn" type="button" id="upload-btn">Upload</button></div>
+      <span id="upload-status" class="small soft" role="status" aria-live="polite"></span>
+    </div></div><script src="/automation/instagram/scheduler/upload.js" defer></script>`;
 }
 
 function postItem(p: ScheduledPost, v: SchedulerView): string {

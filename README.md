@@ -175,6 +175,97 @@ MCP.
    the one the page shows (or keep using the old one by adding a file with the
    new key).
 
+## Scheduled jobs: Upstash QStash
+
+Every scheduled job runs through **Upstash QStash**, which works on Vercel's
+free plan at any frequency. QStash schedules call `POST /api/jobs`
+(`api/jobs.ts`) with a small JSON body such as `{"job":"tick"}`:
+
+| Schedule | When (UTC) | What |
+| - | - | - |
+| `socioweft-tick` | every 3 minutes | publishes scheduled posts, runs Instagram follow-ups and queued comments |
+| `socioweft-competitors` | 00:30 | competitor snapshots |
+| `socioweft-daily` | 01:10 | rank tracker checks, monthly client report emails |
+| `socioweft-ai-visibility` | 01:15 | AI visibility answers and checks |
+| `socioweft-reports` | 02:30 | weekly report emails and SEO alerts |
+
+A daily job doesn't do every account in one call: it queues one message per
+account with work due (de-duplicated per day), and a piece that runs out of
+time queues its next part (up to 10 a day). So no call nears the function's
+60 seconds however many accounts there are. Each piece only does what is still
+due, so a retry or a repeated message is harmless.
+
+`/api/jobs` runs a message only when its `Upstash-Signature` is valid for
+`<DASHBOARD_URL>/api/jobs` and that body, and refuses a signature it has
+already seen (a replay). For a manual run, `Authorization: Bearer <CRON_SECRET>`
+also works.
+
+**Set it up (once):**
+
+1. In the Upstash console, open QStash and copy `QSTASH_TOKEN`,
+   `QSTASH_CURRENT_SIGNING_KEY`, `QSTASH_NEXT_SIGNING_KEY` and, if it shows a
+   regional address, `QSTASH_URL`. Add them to the Vercel project (and `.env`)
+   and redeploy. `DASHBOARD_URL` must be the address QStash should call.
+2. Run `pnpm qstash:setup` to see the schedules, then
+   `pnpm qstash:setup --apply` to create them (running it again updates the
+   same schedules). `--tick-every 2` changes the tick's minutes.
+3. Once QStash's logs show the first tick, the old schedulers can go: the
+   GitHub Actions workflow `.github/workflows/publish-scheduled-posts.yml` and
+   the `crons` in `vercel.json`. Until then they keep working; as soon as the
+   QStash variables are set, `/api/cron/*` and `/api/automation-cron` step
+   aside (they answer `skipped`) so nothing runs twice. Add `?force=1` to run
+   one of them by hand anyway.
+
+QStash's free plan allows 10 schedules and 1,000 messages a day. The tick every
+3 minutes uses 480; each daily job uses one message plus one per account with
+work that day. Above that, QStash's pay-as-you-go plan applies.
+
+## Rate limits: Upstash Ratelimit
+
+Every limit (sign-in tries, sign-ups, report emails, uploads and so on) goes
+through `ExternalStore.underLimit`, which uses **Upstash Ratelimit**
+(`@upstash/ratelimit`, fixed windows) on the app's own Upstash Redis
+(`EXTERNAL_REDIS_REST_URL` / `_TOKEN`); nothing new to set. Tests and local
+runs without Upstash count in memory with the same rule (`src/external/ratelimit.ts`).
+
+## Media uploads: Neon Object Storage
+
+The post scheduler can take photos and videos uploaded from the device. The
+browser asks the app for a signed upload link (10 minutes, signed for that
+file's type and size) and sends the file straight to the bucket, so big reels
+never pass through a Vercel function. Files are kept under
+`accounts/<account id>/` in one bucket. Without these settings the upload
+button doesn't show and links work as before.
+
+Neon Object Storage is S3-compatible; any S3-compatible storage (Cloudflare R2,
+AWS S3, Backblaze B2) works with its own endpoint and keys.
+
+1. In the Neon Console, open the project and its production branch, then
+   **Object storage**: create a bucket (private is the default; or
+   `neon buckets create socioweft-media`). Object storage is offered in
+   AWS us-east-1, us-east-2, eu-central-1 and ap-southeast-1; the free plan
+   includes 5 GB.
+2. Create a credential with storage read and write
+   (`neon credentials create --scope storage:read --scope storage:write`) and
+   note the branch's storage endpoint (Neon shows it, e.g.
+   `https://br-....storage.c-10.us-east-2.aws.neon.tech`).
+3. Set in Vercel: `MEDIA_S3_ENDPOINT`, `MEDIA_S3_REGION` (e.g. `us-east-2`),
+   `MEDIA_S3_BUCKET`, `MEDIA_S3_ACCESS_KEY_ID` (Neon's `token_id`),
+   `MEDIA_S3_SECRET_ACCESS_KEY` (Neon's `s3_secret_access_key`). These use their
+   own names, not `AWS_*`, so no other AWS client picks them up.
+
+**How Instagram gets the file.** With a private bucket (the default) a post
+keeps the app's own link, `<DASHBOARD_URL>/automation/instagram/scheduler/media/<key>`,
+which only that account can open (it redirects to a 5-minute signed link). When
+the publisher hands the post to Instagram it swaps that link for a signed
+download link good for 6 hours, so scheduled posts work however far ahead they
+are. With a `public_read` bucket (or a CDN in front of one), set
+`MEDIA_PUBLIC_BASE_URL` to its address and posts keep the public link instead.
+
+Neon-created buckets allow uploads from any web origin (CORS), so nothing more
+is needed. The scheduler page allows scripts from the app itself and
+connections to the bucket's address only.
+
 ## Use it (each account)
 
 1. Sign up and confirm your email (or use Google).
@@ -235,11 +326,13 @@ as it was plus the result; neither saves or posts anything. A post still goes
 out only when Schedule or Publish now is pressed.
 
 **Media links.** Instagram downloads each photo or video itself, so the
-scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary)
-rather than uploads: the pages run no scripts, and a Vercel function takes at
-most 4.5 MB per request, too little for reels. Photos must be JPEG; videos MP4.
+scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary),
+and, once object storage is set up (see "Media uploads" below), files uploaded
+from the device straight into the bucket. Photos must be JPEG; videos MP4 or MOV.
 
-**Publishing job.** `api/cron/publish.ts` publishes what is due. It needs
+**Publishing job.** With Upstash QStash set up (see "Scheduled jobs" below),
+the `tick` schedule publishes what is due every few minutes and the rest of
+this paragraph is only the fallback. `api/cron/publish.ts` publishes what is due. It needs
 `CRON_SECRET` (16+ characters) in the Vercel project and must be called with
 `Authorization: Bearer <CRON_SECRET>` every 5 minutes. Vercel's free plan runs
 its own crons only once a day (a more frequent one fails the deploy), so the
@@ -786,7 +879,8 @@ email, which goes out in the first week of each month.
 
 ## Daily job
 
-`/api/cron/daily` (Vercel cron in `vercel.json`, once a day at 01:10 UTC,
+With QStash set up, the `socioweft-daily` schedule runs this, one account per
+queued message (see "Scheduled jobs"). Fallback: `/api/cron/daily` (Vercel cron in `vercel.json`, once a day at 01:10 UTC,
 which the free plan allows) runs the rank tracker's checks, then the monthly
 report emails. It needs `CRON_SECRET`, which Vercel sends by itself. Work
 that doesn't fit in the function's 60 seconds is picked up the next day.
@@ -834,6 +928,9 @@ to the OAuth client.
 | `src/metaAdsTools.ts` | Meta Ads tools |
 | `src/dashboard/legal.ts` | Privacy, terms, data deletion and contact pages |
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
+| `api/jobs.ts`, `src/queue/`, `scripts/qstash-setup.ts` | Upstash QStash: the signed job endpoint, what each job does and how it splits per account, and the script that creates the schedules |
+| `src/external/ratelimit.ts` | Upstash Ratelimit behind `underLimit` |
+| `src/media/` | Scheduler uploads to S3-compatible storage (Neon Object Storage): signed upload and download links, the upload button's script |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
 | `src/competitors/`, `src/competitorTools.ts`, `api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
