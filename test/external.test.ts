@@ -572,7 +572,7 @@ describe("web app", () => {
   it("sends security headers and escapes what it shows", async () => {
     const { cookie } = await signedIn();
     await post("/tokens", { name: "<script>alert(1)</script>" }, cookie);
-    const res = await get("/", cookie);
+    const res = await get("/activity", cookie);
     expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const page = await res.text();
     expect(page).not.toContain("<script>alert(1)</script>");

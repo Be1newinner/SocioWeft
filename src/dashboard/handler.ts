@@ -45,7 +45,8 @@ import { DEFAULT_CONTACT_EMAIL } from "./legal.js";
 import { handleAdmin, isOwner } from "../site/admin/routes.js";
 import { handleSite } from "../site/routes.js";
 import { SiteStore } from "../site/store.js";
-import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
+import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, NAV_COOKIE, resetPage, shellPrefs, signupPage, type HomeTab, type HomeView } from "./pages.js";
+import { dashboardOverview, handleInsights } from "../insights/routes.js";
 
 /** Individual or Agency, picked on the sign-up page, carried through Google sign-in. */
 const KIND_COOKIE = "mcpx_kind";
@@ -113,6 +114,7 @@ const done = (n: string) => `${NOTICE_PAGE[n] ?? "/"}?n=${n}`;
 
 /** The sidebar page a route's form lives on, for showing its errors there. */
 export function tabOf(route: string): HomeTab {
+  if (/^activity(\/|$)/.test(route)) return "activity";
   if (/^(tokens|apps|mcp-access)(\/|$)/.test(route)) return "mcp";
   if (/^(settings|site|connections|connect|password|account|reports)(\/|$)/.test(route)) return "settings";
   return "dashboard";
@@ -200,6 +202,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const method = req.method ?? "GET";
   const query = new URL(req.url ?? "/", "http://x").searchParams;
   const cookies = parseCookies(req.headers.cookie);
+  // The sidebar's width (icons only or full) for every page this request renders.
+  shellPrefs.enterWith({ navCollapsed: cookies[NAV_COOKIE] === "min" });
   const raw: Form = form ?? {};
   const f: Record<string, string> = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(Array.isArray(v) ? (v[0] ?? "") : (v ?? ""))]));
   const all = (k: string): string[] => {
@@ -427,10 +431,16 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     // Weekly mail for an agency's client goes to the agency admin (src/reports/run.ts), so show that address.
     const reportTo = (await workspaces.contactEmails(account.id))[0] ?? account.email;
     const reports = reportsView({ ...account, email: reportTo }, connections, reportRow, Boolean(mailer));
+    const view = tabOf(route);
+    // The Dashboard's charts; if a service fails, its card says so and the rest still show.
+    const overview = view === "dashboard" && !extra.error ? await dashboardOverview({ store, config, account, query }).catch((e) => {
+      console.error("Dashboard charts failed:", e);
+      return `<div class="alert error" role="alert"><span>The charts couldn't load just now. Try again in a minute, or open Reports.</span></div>`;
+    }) : undefined;
     return html(
       res,
       status,
-      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, reports, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, reports, overview, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -439,7 +449,22 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return redirect(res, done(n));
   };
 
-  if ((route === "" || route === "settings" || route === "mcp-access") && method === "GET") return home();
+  if ((route === "" || route === "settings" || route === "mcp-access" || route === "activity") && method === "GET") return home();
+
+  // Reports (src/insights/): the detailed reports page and its CSV downloads.
+  if (route.startsWith("reports") && method === "GET" && (await handleInsights({ route, method, query, account, store, config, res, html: (status, body) => html(res, status, body) }))) return;
+
+  // The sidebar's Collapse / Expand button: remembered in a cookie, then back to the same page.
+  if (route === "ui/sidebar" && method === "POST") {
+    let back = "/";
+    try {
+      const ref = new URL(String(req.headers.referer ?? ""));
+      if (ref.origin === base && !ref.pathname.startsWith("//")) back = `${ref.pathname}${ref.search}`;
+    } catch {
+      // no usable Referer: go home
+    }
+    return redirect(res, back, { "set-cookie": cookie(config, NAV_COOKIE, f.nav === "min" ? "min" : "full", 365 * 24 * 3600) });
+  }
 
   // OAuth approval: an app (e.g. Claude) asks to use this account's tools.
   if (route === "authorize") {

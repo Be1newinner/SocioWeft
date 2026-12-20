@@ -618,6 +618,14 @@ What it can't show: visits from untagged links can't be traced to a post;
 purchases finished later in another browser than Instagram's in-app browser
 usually count as direct; revenue needs GA4 ecommerce purchase events.
 
+## Dashboard, Reports and Activity
+
+- **Dashboard** (`/`): the top numbers for the last 28 days (or 7, 90, or any dates), each against the period before, with a chart: Google search clicks, website sessions and key events, Instagram reach and followers, automation links sent and clicked, AI visibility, and competitors. Each card links to its details. A service that isn't connected shows a short prompt to connect it.
+- **Reports** (`/reports`): the same sources in detail, for a preset or custom date range, with or without the period before: Search Console (by day, top searches, top pages), Google Analytics (by day, channels, key events, landing pages), Bing (by day, top searches), page speed from the Chrome UX Report, Instagram (by day, posts with reach, live stories), automations (by day, by automation), post conversions, AI visibility and competitors. Every table downloads as CSV (`/reports/export.csv?table=...`), with formula-looking cells made safe for spreadsheets.
+- **Activity** (`/activity`): the account's activity log, moved off the Dashboard.
+- Numbers come only from the account's own connections and free sources (no DataForSEO spend), and are kept for 30 minutes per account and range in `mcpx_insights_cache` (`src/insights/`). Refresh skips the cache, up to 12 times an hour. Each fresh read writes one "Reports" line to the activity log.
+- **Sidebar**: on phones it's a menu behind the Menu button (a checkbox, no script). On wider screens Collapse shrinks it to icons; the choice is kept in a cookie (`sw_nav`) by a small form post to `/ui/sidebar`. The top bar stays put and the sidebar and page scroll separately. The admin panel uses the same frame.
+
 ## Public site and admin panel
 
 Visitors who aren't signed in get the public site (`src/site/`), server
