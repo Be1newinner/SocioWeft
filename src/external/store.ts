@@ -606,6 +606,19 @@ export class ExternalStore {
     return rows.map((r) => ({ at: iso(r.at)!, who: r.who, tool: r.tool, resource: r.resource, target: r.target, outcome: r.outcome, params: r.params ? JSON.parse(r.params) : null, error: r.error }));
   }
 
+  // ---------- Run locks (Redis: SET NX EX, so a lock always expires) ----------
+  /** A token when the lock was free and is now held for `seconds`; null when another run holds it. */
+  async takeLock(name: string, seconds: number): Promise<string | null> {
+    const token = randomBytes(12).toString("base64url");
+    return (await this.redis.cmd<string | null>(["SET", `mcpx:lock:${name}`, token, "NX", "EX", seconds])) === "OK" ? token : null;
+  }
+
+  /** Frees the lock if this run still holds it. */
+  async releaseLock(name: string, token: string): Promise<void> {
+    const key = `mcpx:lock:${name}`;
+    if ((await this.redis.cmd<string | null>(["GET", key])) === token) await this.redis.cmd(["DEL", key]);
+  }
+
   // ---------- Rate limits (Redis: counters that expire by themselves) ----------
   /** Counts one attempt; true while under `max` attempts in `windowSeconds`. */
   async underLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {

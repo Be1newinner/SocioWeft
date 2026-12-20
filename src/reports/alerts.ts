@@ -1,7 +1,7 @@
 import { inspectUrl, searchAnalytics, urlBelongsTo } from "../google/searchConsole.js";
 import type { SeoHttp } from "../seo/http.js";
 import { runPageSpeed } from "../seo/pagespeed.js";
-import { weeks, type ReportSources } from "./collect.js";
+import { searchText, weeks, type ReportSources } from "./collect.js";
 import type { Alert } from "./email.js";
 import { PAGESPEED_PAGES, watchedPages, type ReportSettings, type ReportState } from "./settings.js";
 
@@ -53,7 +53,7 @@ export async function checkRankings(s: ReportSources, settings: ReportSettings, 
   for (const x of shown) rank[x.query] = now.toISOString();
   const alerts: Alert[] = shown.map((x) => ({
     kind: "rankings",
-    text: `"${x.query}" went from position ${x.then!.position} to ${x.now.position} (${x.now.impressions.toLocaleString("en-US")} impressions this week)`,
+    text: `"${searchText(x.query)}" went from position ${x.then!.position} to ${x.now.position} (${x.now.impressions.toLocaleString("en-US")} impressions this week)`,
   }));
   if (dropped.length > shown.length) alerts.push({ kind: "rankings", text: `…and ${dropped.length - shown.length} more queries dropped by ${r.dropPositions}+ places.` });
   return { alerts, rank };
