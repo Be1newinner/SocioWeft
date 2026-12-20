@@ -1,0 +1,388 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { checkPassword, googleConnect, googleEmail, hashPassword, makeSession, readSession, SESSION_COOKIE } from "../src/dashboard/auth.js";
+import { cleanSiteUrl, handleDashboard, type Form } from "../src/dashboard/handler.js";
+import { accountEnv, accountToolConfig } from "../src/external/accountEnv.js";
+import { readDashboardConfig, type DashboardConfig } from "../src/external/config.js";
+import type { Mailer } from "../src/external/mail.js";
+import { MemoryRedis } from "../src/external/redis.js";
+import { ExternalStore, Sealer, TOKEN_PREFIX, type Db } from "../src/external/store.js";
+import { newDb as newPgMem } from "pg-mem";
+import { currentTool, GateRefused, StoreGate } from "../src/gate.js";
+import { GOOGLE_SCOPES } from "../src/google/auth.js";
+import { presentedToken } from "../src/handler.js";
+
+const SECRET = "s".repeat(40);
+const KEY = "a".repeat(64);
+/** A fresh in-memory Postgres (pg-mem) each time. */
+const newDb = () => {
+  const { Pool } = newPgMem().adapters.createPg();
+  return new Pool() as unknown as Db;
+};
+const newStore = (db: Db = newDb(), redis = new MemoryRedis()) => new ExternalStore(db, redis, new Sealer(KEY));
+
+describe("store: accounts are separate", () => {
+  let store: ExternalStore;
+  beforeEach(() => {
+    store = newStore();
+  });
+
+  it("makes one account per email, case-insensitive, with its own IndexNow key", async () => {
+    const a = await store.createAccount("Ana@Example.com", { verified: true });
+    expect(a).toMatchObject({ email: "ana@example.com", verified: true, enabled: false });
+    expect(await store.createAccount("ana@example.com", { verified: true })).toBeNull();
+    expect((await store.connections(a!.id)).indexnow?.key).toMatch(/^[0-9a-f]{32}$/);
+  });
+
+  it("checks tokens per account; one account can't revoke another's, and unverified accounts' tokens don't work", async () => {
+    const a = (await store.createAccount("a@x.com", { verified: true }))!;
+    const b = (await store.createAccount("b@x.com", { verified: true }))!;
+    const { token, row } = await store.createToken(a.id, "Laptop", a.email);
+    expect(token.startsWith(TOKEN_PREFIX)).toBe(true);
+    expect(await store.checkToken(token)).toEqual({ accountId: a.id, name: "Laptop" });
+    expect(await store.listTokens(b.id)).toEqual([]);
+    expect(await store.revokeToken(b.id, row.id, b.email)).toBe(false);
+    expect(await store.checkToken(token)).not.toBeNull();
+    const u = (await store.createAccount("u@x.com", { verified: false }))!;
+    expect(await store.checkToken((await store.createToken(u.id, "x", u.email)).token)).toBeNull();
+  });
+
+  it("keeps connections encrypted, readable only with the key", async () => {
+    const db = newDb();
+    const s = newStore(db);
+    const a = (await s.createAccount("a@x.com", { verified: true }))!;
+    await s.setConnection(a.id, "dataforseo", { login: "me", password: "very-secret-password" });
+    const raw = JSON.stringify((await db.query(`SELECT * FROM mcpx_connections`)).rows);
+    expect(raw).not.toContain("very-secret-password");
+    expect((await s.connections(a.id)).dataforseo?.password).toBe("very-secret-password");
+    expect(await new ExternalStore(db, new MemoryRedis(), new Sealer("b".repeat(64))).connections(a.id)).toEqual({});
+  });
+
+  it("deletes an account with its tokens", async () => {
+    const a = (await store.createAccount("a@x.com", { verified: true }))!;
+    const { token } = await store.createToken(a.id, "Laptop", a.email);
+    await store.deleteAccount(a.id);
+    expect(await store.account(a.id)).toBeNull();
+    expect(await store.checkToken(token)).toBeNull();
+    expect(await store.accountIdByEmail("a@x.com")).toBeNull();
+  });
+
+  it("one-time links work once", async () => {
+    const t = await store.makeOnce("verify", "acct-1", 60);
+    expect(await store.useOnce("reset", t)).toBeNull();
+    expect(await store.useOnce("verify", t)).toBe("acct-1");
+    expect(await store.useOnce("verify", t)).toBeNull();
+  });
+});
+
+describe("each account's tools use only its own connections", () => {
+  it("maps connections to the tools' settings and never falls back to the server's env", () => {
+    process.env.DATAFORSEO_LOGIN = "shipsar-own";
+    const env = accountEnv({ site: { url: "https://www.acme.io" }, bing: { apiKey: "bk" }, indexnow: { key: "0123456789abcdef" } }, null);
+    expect(env).toMatchObject({ SITE_URL: "https://www.acme.io", BING_WEBMASTER_API_KEY: "bk", BING_SITE_URL: "https://www.acme.io/", INDEXNOW_KEY: "0123456789abcdef", DATAFORSEO_DOMAIN: "www.acme.io" });
+    expect(env.DATAFORSEO_LOGIN).toBeUndefined();
+    const tools = accountToolConfig({ site: { url: "https://www.acme.io" } }, { clientId: "c", clientSecret: "s" });
+    expect(tools.dataforseo.creds).toBeUndefined();
+    expect(tools.dataforseo.domain).toBe("acme.io");
+    expect(tools.seo.siteOrigin).toBe("https://www.acme.io");
+    expect(tools.google.config.problems.searchConsole).toMatch(/Connect Google/);
+    delete process.env.DATAFORSEO_LOGIN;
+  });
+
+  it("uses the account's Google sign-in and properties", () => {
+    const tools = accountToolConfig({ site: { url: "https://acme.io" }, google: { refreshToken: "rt", gscSites: ["sc-domain:acme.io"], ga4PropertyId: "123", connectedAt: "" } }, { clientId: "c", clientSecret: "s" });
+    expect(tools.google.config.oauthAccount).toMatchObject({ clientId: "c", refreshToken: "rt" });
+    expect(tools.google.config.gscSites).toEqual(["sc-domain:acme.io"]);
+    expect(tools.google.config.ga4PropertyId).toBe("123");
+    expect(tools.google.config.problems).toEqual({});
+  });
+
+  it("accepts only public websites", () => {
+    expect(cleanSiteUrl("https://www.Acme.io/some/page")).toBe("https://www.acme.io");
+    for (const bad of ["http://localhost", "http://127.0.0.1", "http://10.0.0.5", "https://intranet.corp", "https://a.local", "ftp://acme.io", "https://acme.io:8443", "https://user:pw@acme.io", "nonsense"]) {
+      expect(cleanSiteUrl(bad)).toBeNull();
+    }
+  });
+});
+
+describe("gate", () => {
+  it("refuses while off or without a website, logging to the account; allows and logs while on", async () => {
+    const store = newStore();
+    const a = (await store.createAccount("a@x.com", { verified: true }))!;
+    const entry = { resource: "bing" as const, target: "https://acme.io/", params: { days: 28 }, outcome: "read" as const };
+    const run = (g: StoreGate) => currentTool.run("bing_search_stats", () => g.allowExternal(entry));
+    await expect(run(new StoreGate(store, a.id, "Laptop"))).rejects.toThrow(/switched off/);
+    await store.setEnabled(a.id, true, a.email);
+    await expect(run(new StoreGate(store, a.id, "Laptop", "Set this account's website first"))).rejects.toThrow(/website/);
+    await run(new StoreGate(store, a.id, "Laptop"));
+    const log = await store.recent(a.id);
+    expect(log.slice(0, 3).map((e) => e.outcome)).toEqual(["read", "blocked", "applied"]);
+    expect(log[0]).toMatchObject({ who: "Laptop", tool: "bing_search_stats", params: { days: 28 } });
+    expect(GateRefused).toBeDefined();
+  });
+});
+
+describe("MCP endpoint", () => {
+  let server: Server;
+  let base: string;
+  let store: ExternalStore;
+  beforeAll(async () => {
+    const { handleMcp, setDepsForTests } = await import("../src/handler.js");
+    store = newStore();
+    setDepsForTests({ store, config: { publicUrl: null, sessionSecret: SECRET, google: null, secureCookies: false }, mailer: null });
+    server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      const raw = Buffer.concat(chunks).toString();
+      await handleMcp(req, res, raw ? JSON.parse(raw) : undefined);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
+  });
+  afterAll(() => server.close());
+
+  const post = (url: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+  const call = (name: string, args: object) => ({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
+
+  it("refuses no token, unknown tokens and admin panel tokens (401)", async () => {
+    expect((await post(base, list)).status).toBe(401);
+    expect((await post(base, list, { authorization: "Bearer shp_mcpx_wrong" })).status).toBe(401);
+    expect((await post(`${base}?key=shp_mcp_admin-token`, list)).status).toBe(401);
+  });
+
+  it("lists only the external tools, as bearer or ?key=", async () => {
+    const a = (await store.createAccount("list@x.com", { verified: true }))!;
+    const { token } = await store.createToken(a.id, "Laptop", a.email);
+    for (const res of [await post(base, list, { authorization: `Bearer ${token}` }), await post(`${base}?key=${token}`, list)]) {
+      expect(res.status).toBe(200);
+      const names = (await res.json()).result.tools.map((t: { name: string }) => t.name);
+      expect(names).toContain("gsc_search_analytics");
+      expect(names.some((n: string) => /^(create|update|get|list)_(insight|service|faq|project)|purge/.test(n))).toBe(false);
+    }
+  });
+
+  it("refuses tools until the account's switch is on and its website is set, then runs on the account's settings", async () => {
+    const a = (await store.createAccount("run@x.com", { verified: true }))!;
+    const auth = { authorization: `Bearer ${(await store.createToken(a.id, "Laptop", a.email)).token}` };
+    const text = async (tool: string) => (await (await post(base, call(tool, {}), auth)).json()).result.content[0].text as string;
+    expect(await text("site_audit")).toMatch(/switched off/);
+    await store.setEnabled(a.id, true, a.email);
+    expect(await text("site_audit")).toMatch(/website first/);
+    await store.setConnection(a.id, "site", { url: "https://acme.io" });
+    expect(await text("dataforseo_account")).toMatch(/DataForSEO isn't connected for this account/);
+    expect(await text("gsc_list_sites")).toMatch(/Google (isn't connected|connections aren't available)/);
+    expect((await store.recent(a.id)).map((e) => e.outcome).slice(0, 3)).toEqual(["blocked", "applied", "blocked"]);
+  });
+
+  it("presentedToken reads a bearer token or ?key=", () => {
+    expect(presentedToken({ headers: { authorization: "Bearer abc" }, url: "/mcp" })).toBe("abc");
+    expect(presentedToken({ headers: {}, url: "/mcp?key=abc" })).toBe("abc");
+    expect(presentedToken({ headers: { authorization: "Bearer " }, url: "/mcp?key=" })).toBeNull();
+  });
+});
+
+describe("sign-in helpers", () => {
+  const config: DashboardConfig = { publicUrl: "https://mcp.example.org", sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, secureCookies: true };
+
+  it("hashes passwords with scrypt", async () => {
+    const h = await hashPassword("correct horse battery");
+    expect(await checkPassword("correct horse battery", h)).toBe(true);
+    expect(await checkPassword("wrong", h)).toBe(false);
+    expect(await checkPassword("anything", null)).toBe(false);
+  });
+
+  it("signs sessions with the account and version, and refuses forged or expired ones", () => {
+    const s = makeSession(SECRET, "acct-1", 3, 0);
+    expect(readSession(SECRET, s, 1000)).toEqual({ accountId: "acct-1", version: 3 });
+    expect(readSession(SECRET, s, 13 * 3600_000)).toBeNull();
+    expect(readSession("x".repeat(40), s, 1000)).toBeNull();
+    expect(readSession(SECRET, s.replace(/.$/, (c) => (c === "A" ? "B" : "A")), 1000)).toBeNull();
+  });
+
+  it("checks Google's ID token, and that a connection holds exactly the two read-only scopes", async () => {
+    const idToken = (claims: object) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+    const answer = (body: object) => async () => new Response(JSON.stringify(body));
+    const good = { iss: "https://accounts.google.com", aud: "cid", exp: 2e9, email: "Ana@Example.com", email_verified: true };
+    expect(await googleEmail(config, "c", answer({ id_token: idToken(good) }), 1e12)).toBe("ana@example.com");
+    await expect(googleEmail(config, "c", answer({ id_token: idToken({ ...good, aud: "x" }) }), 1e12)).rejects.toThrow(/another app/);
+    await expect(googleEmail(config, "c", answer({ id_token: idToken({ ...good, email_verified: false }) }), 1e12)).rejects.toThrow(/confirm/);
+    expect(await googleConnect(config, "c", answer({ refresh_token: "rt", scope: GOOGLE_SCOPES.join(" ") }))).toBe("rt");
+    await expect(googleConnect(config, "c", answer({ refresh_token: "rt", scope: GOOGLE_SCOPES[0] }))).rejects.toThrow(/both boxes/);
+    await expect(googleConnect(config, "c", answer({ refresh_token: "rt", scope: `${GOOGLE_SCOPES.join(" ")} https://www.googleapis.com/auth/drive` }))).rejects.toThrow(/more than/);
+  });
+
+  it("reads its settings from the environment", () => {
+    expect(readDashboardConfig({ DASHBOARD_URL: "https://mcp.example.org/", SESSION_SECRET: "short" })).toMatchObject({ publicUrl: "https://mcp.example.org", sessionSecret: null, google: null, secureCookies: true });
+  });
+});
+
+describe("web app", () => {
+  let server: Server;
+  let origin: string;
+  let store: ExternalStore;
+  let mail: { to: string; subject: string; text: string }[];
+  const mailer: Mailer = { send: async (to, subject, text) => void mail.push({ to, subject, text }) };
+  const googleFetch = async (_url: string, init?: RequestInit) => {
+    const body = new URLSearchParams(String(init?.body));
+    if (body.get("redirect_uri")!.endsWith("/connect/google/callback")) return new Response(JSON.stringify({ refresh_token: "rt-1", scope: GOOGLE_SCOPES.join(" ") }));
+    const claims = { iss: "accounts.google.com", aud: "cid", exp: 2e9, email: body.get("code"), email_verified: true };
+    return new Response(JSON.stringify({ id_token: `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s` }));
+  };
+
+  beforeAll(async () => {
+    server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      let form: Form | undefined;
+      if (req.method === "POST") {
+        form = {};
+        for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString())) {
+          const had = form[k];
+          form[k] = had === undefined ? v : Array.isArray(had) ? [...had, v] : [had, v];
+        }
+      }
+      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, secureCookies: false };
+      await handleDashboard(req, res, form, { store, config, mailer, fetch: googleFetch, listGoogleSites: async () => ["sc-domain:acme.io", "https://blog.acme.io/"] });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  beforeEach(() => {
+    store = newStore();
+    mail = [];
+  });
+  afterAll(() => server.close());
+
+  const get = (path: string, cookie = "") => fetch(origin + path, { redirect: "manual", headers: cookie ? { cookie } : {} });
+  const post = (path: string, form: Record<string, string | string[]>, cookie = "", from = origin) => {
+    const body = new URLSearchParams();
+    for (const [k, v] of Object.entries(form)) for (const x of Array.isArray(v) ? v : [v]) body.append(k, x);
+    return fetch(origin + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin: from, ...(cookie ? { cookie } : {}) }, body: body.toString() });
+  };
+  const sessionFrom = (res: Response) => (res.headers.get("set-cookie") ?? "").match(new RegExp(`${SESSION_COOKIE}=[^;]+`))![0];
+  const linkIn = (text: string) => new URL(text.match(/https?:\/\/\S+/)![0]);
+  const signedIn = async (email = "ana@acme.io") => {
+    const a = (await store.createAccount(email, { verified: true, passwordHash: await hashPassword("a long enough password") }))!;
+    return { a, cookie: `${SESSION_COOKIE}=${makeSession(SECRET, a.id, a.sessionVersion)}` };
+  };
+
+  it("signs up with email: confirm link, then sign in", async () => {
+    const page = await (await post("/signup", { email: "Ana@Acme.io", password: "a long enough password" })).text();
+    expect(page).toContain("Check your email");
+    expect(mail).toHaveLength(1);
+    expect((await post("/login", { email: "ana@acme.io", password: "a long enough password" })).headers.get("location")).toBe("/login?e=unverified");
+    const link = linkIn(mail[0].text);
+    expect((await get(link.pathname + link.search)).headers.get("location")).toBe("/login?n=verified");
+    expect((await get(link.pathname + link.search)).headers.get("location")).toBe("/login?e=link");
+    const login = await post("/login", { email: "ana@acme.io", password: "a long enough password" });
+    expect(login.headers.get("location")).toBe("/");
+    expect((await get("/", sessionFrom(login))).status).toBe(200);
+  });
+
+  it("answers sign-up the same for a taken email, and tells the owner instead", async () => {
+    await signedIn();
+    const page = await (await post("/signup", { email: "ana@acme.io", password: "another long password" })).text();
+    expect(page).toContain("Check your email");
+    expect(mail[0].subject).toMatch(/tried to sign up/);
+    expect(await checkPassword("a long enough password", await store.passwordHash((await store.accountIdByEmail("ana@acme.io"))!))).toBe(true);
+  });
+
+  it("resets a forgotten password with a one-time link, signing out old sessions", async () => {
+    const { cookie } = await signedIn();
+    await post("/forgot", { email: "ana@acme.io" });
+    const link = linkIn(mail[0].text);
+    const t = link.searchParams.get("t")!;
+    expect((await post("/reset", { t, password: "brand new password!", confirm: "brand new password!" })).headers.get("location")).toBe("/login?n=reset");
+    expect((await get("/", cookie)).headers.get("location")).toBe("/login");
+    expect((await post("/login", { email: "ana@acme.io", password: "brand new password!" })).headers.get("location")).toBe("/");
+    expect((await post("/reset", { t, password: "again new password", confirm: "again new password" })).headers.get("location")).toBe("/login?e=link");
+  });
+
+  it("signs up and in with Google", async () => {
+    const start = await get("/login/google");
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    const stateCookie = start.headers.get("set-cookie")!.split(";")[0];
+    expect((await get(`/login/google/callback?code=new@acme.io&state=forged`, stateCookie)).headers.get("location")).toBe("/login?e=state");
+    const cb = await get(`/login/google/callback?code=new@acme.io&state=${state}`, stateCookie);
+    expect(cb.headers.get("location")).toBe("/");
+    const id = await store.accountIdByEmail("new@acme.io");
+    expect((await store.account(id!))?.verified).toBe(true);
+  });
+
+  it("refuses posts from another site", async () => {
+    const { a, cookie } = await signedIn();
+    expect((await post("/switch", { enabled: "1" }, cookie, "https://evil.example.com")).status).toBe(403);
+    expect((await store.account(a.id))?.enabled).toBe(false);
+  });
+
+  it("sets the website (public only), switch and tokens for this account alone", async () => {
+    const { a, cookie } = await signedIn();
+    const other = await signedIn("bob@other.io");
+    expect((await post("/site", { url: "http://localhost:3000" }, cookie)).status).toBe(400);
+    expect((await post("/site", { url: "https://www.acme.io/home" }, cookie)).headers.get("location")).toBe("/?n=site");
+    expect((await store.connections(a.id)).site).toEqual({ url: "https://www.acme.io" });
+    await post("/switch", { enabled: "1" }, cookie);
+    expect((await store.account(a.id))?.enabled).toBe(true);
+    expect((await store.account(other.a.id))?.enabled).toBe(false);
+    const made = await (await post("/tokens", { name: "Laptop" }, cookie)).text();
+    const token = made.match(/value="(shp_mcpx_[^"]+)"/)![1];
+    expect(await store.checkToken(token)).toEqual({ accountId: a.id, name: "Laptop" });
+    expect(await (await get("/", cookie)).text()).not.toContain(token);
+    const [row] = await store.listTokens(a.id);
+    expect((await post("/tokens/revoke", { id: row.id }, other.cookie)).status).toBe(404);
+    expect((await post("/tokens/revoke", { id: row.id }, cookie)).headers.get("location")).toBe("/?n=revoked");
+  });
+
+  it("saves key connections encrypted and never shows them back", async () => {
+    const { a, cookie } = await signedIn();
+    await post("/connections/dataforseo", { login: "me@acme.io", password: "dfs-secret-1", market: "united_states" }, cookie);
+    await post("/connections/bing", { apiKey: "bing-secret-2" }, cookie);
+    const c = await store.connections(a.id);
+    expect(c.dataforseo).toEqual({ login: "me@acme.io", password: "dfs-secret-1", market: "united_states" });
+    const page = await (await get("/", cookie)).text();
+    expect(page).not.toContain("dfs-secret-1");
+    expect(page).not.toContain("bing-secret-2");
+    await post("/connections/bing/remove", {}, cookie);
+    expect((await store.connections(a.id)).bing).toBeUndefined();
+  });
+
+  it("connects Google with only the read-only scopes, then saves the chosen properties", async () => {
+    const { a, cookie } = await signedIn();
+    await post("/site", { url: "https://acme.io" }, cookie);
+    const start = await get("/connect/google", cookie);
+    const auth = new URL(start.headers.get("location")!);
+    expect(auth.searchParams.get("scope")).toBe(GOOGLE_SCOPES.join(" "));
+    expect(auth.searchParams.get("access_type")).toBe("offline");
+    const both = `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`;
+    expect((await get(`/connect/google/callback?code=x&state=${auth.searchParams.get("state")}`, both)).headers.get("location")).toBe("/?n=google");
+    expect((await store.connections(a.id)).google).toMatchObject({ refreshToken: "rt-1", gscSites: ["sc-domain:acme.io"], available: ["sc-domain:acme.io", "https://blog.acme.io/"] });
+    await post("/connections/google/settings", { gsc: ["https://blog.acme.io/", "sc-domain:acme.io", "sc-domain:not-mine.com"], ga4: "4123" }, cookie);
+    expect((await store.connections(a.id)).google).toMatchObject({ gscSites: ["https://blog.acme.io/", "sc-domain:acme.io"], ga4PropertyId: "4123" });
+    expect((await post("/connections/google/settings", { ga4: "G-ABC123" }, cookie)).status).toBe(400);
+  });
+
+  it("changes the password (other sessions end) and deletes the account", async () => {
+    const { a, cookie } = await signedIn();
+    const res = await post("/password", { password: "my new long password", confirm: "my new long password" }, cookie);
+    expect(res.headers.get("location")).toBe("/?n=password");
+    expect((await get("/", cookie)).headers.get("location")).toBe("/login");
+    const fresh = sessionFrom(res);
+    expect((await get("/", fresh)).status).toBe(200);
+    expect((await post("/account/delete", { confirm: "wrong@acme.io" }, fresh)).status).toBe(400);
+    expect((await post("/account/delete", { confirm: "ana@acme.io" }, fresh)).headers.get("location")).toBe("/login?n=deleted");
+    expect(await store.account(a.id)).toBeNull();
+  });
+
+  it("sends security headers and escapes what it shows", async () => {
+    const { cookie } = await signedIn();
+    await post("/tokens", { name: "<script>alert(1)</script>" }, cookie);
+    const res = await get("/", cookie);
+    expect(res.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const page = await res.text();
+    expect(page).not.toContain("<script>alert(1)</script>");
+    expect(page).toContain("&lt;script&gt;");
+  });
+});

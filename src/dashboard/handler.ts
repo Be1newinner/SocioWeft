@@ -1,0 +1,429 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { MARKET_NAMES } from "../dataforseo/client.js";
+import type { DashboardConfig } from "../external/config.js";
+import type { Mailer } from "../external/mail.js";
+import { normalEmail, validEmail, type Account, type Connections, type ExternalStore } from "../external/store.js";
+import type { FetchLike } from "../gate.js";
+import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
+import { listSites } from "../google/searchConsole.js";
+import {
+  checkPassword,
+  cookie,
+  googleAuthUrl,
+  googleConnect,
+  googleEmail,
+  hashPassword,
+  makeSession,
+  MAX_PASSWORD,
+  MIN_PASSWORD,
+  parseCookies,
+  readSession,
+  SESSION_COOKIE,
+  SESSION_HOURS,
+  STATE_COOKIE,
+  type GoogleFlow,
+} from "./auth.js";
+import { checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeView } from "./pages.js";
+
+/**
+ * The external MCP's web app: anyone can sign up (Google, or email and
+ * password with a confirmation email); each account has its own website,
+ * switch, connector tokens, connections and activity log.
+ */
+
+export interface DashboardDeps {
+  store: ExternalStore;
+  config: DashboardConfig;
+  mailer: Mailer | null;
+  fetch?: FetchLike;
+  /** Lists the Search Console properties a refresh token can read (tests replace it). */
+  listGoogleSites?: (refreshToken: string) => Promise<string[]>;
+}
+
+/** A posted form; a field sent more than once (checkboxes) is an array. */
+export type Form = Record<string, string | string[]>;
+
+const VERIFY_SECONDS = 24 * 3600;
+const RESET_SECONDS = 3600;
+
+const NOTICES: Record<string, string> = {
+  on: "MCP access is on.",
+  off: "MCP access is off. Every tool call is now refused.",
+  revoked: "Token revoked. Connectors using it stop working on their next call.",
+  password: "Password saved. Other sessions were signed out.",
+  site: "Website saved.",
+  saved: "Connection saved.",
+  removed: "Connection removed.",
+  google: "Google connected. Tick the Search Console properties to use and enter the GA4 property id.",
+  googlesaved: "Google settings saved.",
+  refreshed: "Property list refreshed.",
+  verified: "Email confirmed. Sign in to start.",
+  reset: "Password changed. Sign in with it.",
+  deleted: "Your account was deleted.",
+};
+
+const ERRORS: Record<string, string> = {
+  wrong: "Wrong email or password.",
+  limit: "Too many tries. Wait 15 minutes and try again.",
+  google: "Google sign-in didn't work. Try again.",
+  state: "The sign-in expired or came from somewhere else. Try again.",
+  unverified: "Confirm your email first: we've sent a new link.",
+  link: "That link has expired or was already used.",
+};
+
+const SECURITY_HEADERS = {
+  "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "same-origin",
+  "x-frame-options": "DENY",
+  "cache-control": "no-store",
+};
+
+function html(res: ServerResponse, status: number, body: string, headers: Record<string, string | string[]> = {}) {
+  res.writeHead(status, { "content-type": "text/html; charset=utf-8", ...SECURITY_HEADERS, ...headers }).end(body);
+}
+
+function redirect(res: ServerResponse, to: string, headers: Record<string, string | string[]> = {}) {
+  res.writeHead(303, { location: to, ...SECURITY_HEADERS, ...headers }).end();
+}
+
+/** The app's own origin: DASHBOARD_URL, else the request's host (local runs). */
+function origin(config: DashboardConfig, req: IncomingMessage): string {
+  if (config.publicUrl) return new URL(config.publicUrl).origin;
+  const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? "http";
+  return `${proto}://${req.headers.host ?? "localhost"}`;
+}
+
+/** A form post must come from this app: browsers send Sec-Fetch-Site and Origin. */
+function sameOrigin(config: DashboardConfig, req: IncomingMessage): boolean {
+  const site = req.headers["sec-fetch-site"];
+  if (site && site !== "same-origin") return false;
+  const from = req.headers.origin;
+  return from === undefined ? site === "same-origin" : from === origin(config, req);
+}
+
+function clientIp(req: IncomingMessage): string {
+  const fwd = req.headers["x-forwarded-for"];
+  return (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0]?.trim() || req.socket?.remoteAddress || "unknown";
+}
+
+/** The route: ?route= from vercel.json's rewrite, else the path itself (local runs). */
+export function routeOf(req: IncomingMessage): string {
+  const url = new URL(req.url ?? "/", "http://localhost");
+  return (url.searchParams.get("route") ?? url.pathname).replace(/^\/+|\/+$/g, "");
+}
+
+/**
+ * A website an account may set: http(s) on a public domain name. The site
+ * audit and IndexNow fetch it from this server, so IP addresses, localhost
+ * and internal names are refused.
+ */
+export function cleanSiteUrl(input: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(input.trim());
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase();
+  if (!["https:", "http:"].includes(u.protocol) || u.username || u.password || u.port) return null;
+  if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) return null;
+  if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example)$/.test(host)) return null;
+  return `${u.protocol}//${host}`;
+}
+
+const defaultListGoogleSites = (config: DashboardConfig) => async (refreshToken: string) => {
+  const client = new GoogleClient(new GoogleAccountAuth({ clientId: config.google!.clientId, clientSecret: config.google!.clientSecret, refreshToken }));
+  return (await listSites(client, [])).sites.map((s) => s.site).slice(0, 200);
+};
+
+export async function handleDashboard(req: IncomingMessage, res: ServerResponse, form: Form | undefined, deps: DashboardDeps): Promise<void> {
+  const { store, config, mailer } = deps;
+  const route = routeOf(req);
+  const method = req.method ?? "GET";
+  const query = new URL(req.url ?? "/", "http://x").searchParams;
+  const cookies = parseCookies(req.headers.cookie);
+  const raw: Form = form ?? {};
+  const f: Record<string, string> = Object.fromEntries(Object.entries(raw).map(([k, v]) => [k, String(Array.isArray(v) ? (v[0] ?? "") : (v ?? ""))]));
+  const all = (k: string): string[] => {
+    const v = raw[k];
+    return v === undefined ? [] : (Array.isArray(v) ? v : [v]).map(String);
+  };
+  const base = origin(config, req);
+  const ip = clientIp(req);
+
+  const setupProblem = !config.sessionSecret ? "This server isn't finished: SESSION_SECRET (32+ characters) is missing, so nobody can sign in yet." : null;
+  const googleReady = Boolean(config.google && config.publicUrl && !setupProblem);
+  const emailReady = Boolean(mailer && !setupProblem);
+  const authOpts = { googleReady, emailReady, setupProblem };
+
+  const startSession = (a: Account) =>
+    redirect(res, "/", { "set-cookie": [cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, a.id, a.sessionVersion), SESSION_HOURS * 3600), cookie(config, STATE_COOKIE, "", 0)] });
+  const endSession = (to: string) => redirect(res, to, { "set-cookie": cookie(config, SESSION_COOKIE, "", 0) });
+
+  const sendVerify = async (a: Account) => {
+    const t = await store.makeOnce("verify", a.id, VERIFY_SECONDS);
+    await mailer!.send(a.email, "Confirm your email for Shipsar external MCP", `Confirm your email to start using your account:\n\n${base}/verify?t=${t}\n\nThe link works once, for 24 hours. If you didn't sign up, ignore this email.`);
+  };
+
+  if (method === "POST" && !sameOrigin(config, req)) return html(res, 403, "Refused: this form must be sent from the app's own pages.");
+
+  // ---------- Signed out ----------
+  if (route === "login" && method === "GET") return html(res, 200, loginPage({ ...authOpts, error: ERRORS[query.get("e") ?? ""], notice: NOTICES[query.get("n") ?? ""] }));
+  if (route === "signup" && method === "GET") return html(res, 200, signupPage(authOpts));
+  if (route === "forgot" && method === "GET") return html(res, 200, forgotPage());
+
+  if (route === "signup" && method === "POST") {
+    if (!emailReady) return html(res, 503, signupPage({ ...authOpts, error: "Sign-up with email isn't available on this server." }));
+    const email = normalEmail(f.email ?? "");
+    const password = f.password ?? "";
+    if (!validEmail(email)) return html(res, 400, signupPage({ ...authOpts, error: "Enter a valid email address." }));
+    if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return html(res, 400, signupPage({ ...authOpts, error: `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` }));
+    if (!(await store.underLimit(`signup:ip:${ip}`, 10, 3600)) || !(await store.underLimit(`signup:email:${email}`, 3, 3600))) {
+      return html(res, 429, signupPage({ ...authOpts, error: "Too many sign-ups from here. Try again in an hour." }));
+    }
+    const created = await store.createAccount(email, { passwordHash: await hashPassword(password), verified: false });
+    try {
+      if (created) await sendVerify(created);
+      else {
+        // Same answer whether or not the email has an account; the owner gets told instead.
+        const id = await store.accountIdByEmail(email);
+        const existing = id ? await store.account(id) : null;
+        if (existing && !existing.verified) await sendVerify(existing);
+        else if (existing) await mailer!.send(email, "Someone tried to sign up with your email", `Someone tried to create a Shipsar external MCP account with this email, which already has one. Sign in at ${base}/login, or reset your password at ${base}/forgot.\n\nIf it wasn't you, nothing has changed.`);
+      }
+    } catch (e) {
+      console.error("Could not send the sign-up email:", e);
+      return html(res, 502, signupPage({ ...authOpts, error: "We couldn't send the confirmation email. Try again later." }));
+    }
+    return html(res, 200, checkEmailPage(email, "confirm"));
+  }
+
+  if (route === "verify" && method === "GET") {
+    const id = await store.useOnce("verify", query.get("t") ?? "");
+    if (!id || !(await store.account(id))) return redirect(res, "/login?e=link");
+    await store.markVerified(id);
+    return redirect(res, "/login?n=verified");
+  }
+
+  if (route === "login" && method === "POST") {
+    if (setupProblem) return html(res, 503, loginPage(authOpts));
+    const email = normalEmail(f.email ?? "").slice(0, 200);
+    const password = (f.password ?? "").slice(0, MAX_PASSWORD);
+    if (!(await store.underLimit(`login:ip:${ip}`, 30, 900)) || !(await store.underLimit(`login:email:${email}`, 10, 900))) return redirect(res, "/login?e=limit");
+    const id = await store.accountIdByEmail(email);
+    if (!(await checkPassword(password, id ? await store.passwordHash(id) : null))) return redirect(res, "/login?e=wrong");
+    const a = (await store.account(id!))!;
+    if (!a.verified) {
+      if (mailer && (await store.underLimit(`verify:${a.id}`, 3, 3600))) await sendVerify(a).catch((e) => console.error("Could not resend:", e));
+      return redirect(res, "/login?e=unverified");
+    }
+    await store.log(a.id, { who: a.email, tool: null, resource: "account", target: "sign-in", outcome: "read", params: { method: "password" } });
+    return startSession(a);
+  }
+
+  if (route === "forgot" && method === "POST") {
+    const email = normalEmail(f.email ?? "");
+    if (!validEmail(email)) return html(res, 400, forgotPage("Enter a valid email address."));
+    if (!mailer) return html(res, 503, forgotPage("This server can't send emails yet. Sign in with Google instead."));
+    if (await store.underLimit(`forgot:${email}`, 3, 3600)) {
+      const id = await store.accountIdByEmail(email);
+      if (id) {
+        const t = await store.makeOnce("reset", id, RESET_SECONDS);
+        await mailer
+          .send(email, "Reset your Shipsar external MCP password", `Set a new password:\n\n${base}/reset?t=${t}\n\nThe link works once, for 1 hour. If you didn't ask, ignore this email; your password stays the same.`)
+          .catch((e) => console.error("Could not send the reset email:", e));
+      }
+    }
+    return html(res, 200, checkEmailPage(email, "reset"));
+  }
+
+  if (route === "reset" && method === "GET") return html(res, 200, resetPage(query.get("t") ?? ""));
+
+  if (route === "reset" && method === "POST") {
+    const password = f.password ?? "";
+    if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return html(res, 400, resetPage(f.t ?? "", `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.`));
+    if (password !== (f.confirm ?? "")) return html(res, 400, resetPage(f.t ?? "", "The two passwords don't match."));
+    const id = await store.useOnce("reset", f.t ?? "");
+    if (!id || !(await store.account(id))) return redirect(res, "/login?e=link");
+    await store.setPassword(id, await hashPassword(password));
+    await store.markVerified(id); // the link proved the address
+    return endSession("/login?n=reset");
+  }
+
+  // Google: sign-in (anyone; a new email gets an account) and, signed in, connecting an account's Google.
+  const startGoogle = (flow: GoogleFlow) => {
+    const state = randomBytes(24).toString("base64url");
+    return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": cookie(config, STATE_COOKIE, `${flow}.${state}`, 600) });
+  };
+  const stateOk = (flow: GoogleFlow) => {
+    const got = `${flow}.${query.get("state") ?? ""}`;
+    const want = cookies[STATE_COOKIE] ?? "";
+    return got.length === want.length && want.startsWith(`${flow}.`) && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+  };
+
+  if (route === "login/google" && method === "GET") return googleReady ? startGoogle("signin") : redirect(res, "/login");
+
+  if (route === "login/google/callback" && method === "GET") {
+    if (!googleReady) return redirect(res, "/login");
+    if (!stateOk("signin")) return redirect(res, "/login?e=state");
+    if (!(await store.underLimit(`login:ip:${ip}`, 30, 900))) return redirect(res, "/login?e=limit");
+    let email: string;
+    try {
+      email = await googleEmail(config, query.get("code") ?? "", deps.fetch);
+    } catch (e) {
+      console.error("Google sign-in failed:", e);
+      return redirect(res, "/login?e=google");
+    }
+    const id = await store.accountIdByEmail(email);
+    let a = id ? await store.account(id) : null;
+    if (!a) {
+      if (!(await store.underLimit(`signup:ip:${ip}`, 10, 3600))) return redirect(res, "/login?e=limit");
+      a = await store.createAccount(email, { verified: true });
+    } else if (!a.verified) {
+      await store.markVerified(a.id); // Google confirmed the address
+      a = await store.account(a.id);
+    }
+    if (!a) return redirect(res, "/login?e=google");
+    await store.log(a.id, { who: a.email, tool: null, resource: "account", target: "sign-in", outcome: "read", params: { method: "google" } });
+    return startSession(a);
+  }
+
+  if (route === "logout" && method === "POST") return endSession("/login");
+
+  // ---------- Signed in ----------
+  const session = readSession(config.sessionSecret, cookies[SESSION_COOKIE]);
+  const account = session ? await store.account(session.accountId) : null;
+  if (!account || !account.verified || account.sessionVersion !== session!.version) {
+    return method === "GET" ? endSession("/login") : endSession("/login?e=state");
+  }
+  const who = account.email;
+
+  const home = async (extra: Partial<HomeView> = {}, status = 200) => {
+    const [tokens, log, connections] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id)]);
+    return html(
+      res,
+      status,
+      homePage({ account, mcpUrl: `${base}/mcp`, tokens, log, connections, googleReady, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+    );
+  };
+  const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
+    await store.setConnection(account.id, service, value);
+    await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${service}`, outcome: "applied" });
+    return redirect(res, `/?n=${n}`);
+  };
+
+  if (route === "" && method === "GET") return home();
+
+  if (route === "site" && method === "POST") {
+    const url = cleanSiteUrl(f.url ?? "");
+    if (!url) return home({ error: "Enter your website's address, like https://www.example.com (a public domain name, no IP address or port)." }, 400);
+    return saved("site", { url }, "site");
+  }
+
+  if (route === "switch" && method === "POST") {
+    const on = f.enabled === "1";
+    await store.setEnabled(account.id, on, who);
+    return redirect(res, `/?n=${on ? "on" : "off"}`);
+  }
+
+  if (route === "tokens" && method === "POST") {
+    const name = (f.name ?? "").trim();
+    if (!name) return home({ error: "Give the token a name." }, 400);
+    try {
+      const { token, row } = await store.createToken(account.id, name, who);
+      return home({ newToken: { name: row.name, token } });
+    } catch (e) {
+      return home({ error: (e as Error).message }, 400);
+    }
+  }
+
+  if (route === "tokens/revoke" && method === "POST") {
+    if (!(await store.revokeToken(account.id, (f.id ?? "").slice(0, 32), who))) return home({ error: "No such token." }, 404);
+    return redirect(res, "/?n=revoked");
+  }
+
+  // Key-based connections.
+  const val = (k: string, max = 500) => (f[k] ?? "").trim().slice(0, max);
+  if (route === "connections/bing" && method === "POST") {
+    const siteUrl = val("siteUrl");
+    if (!val("apiKey")) return home({ error: "Paste the Bing API key." }, 400);
+    if (siteUrl && !/^https?:\/\/\S+$/.test(siteUrl)) return home({ error: "The Bing site must be a full address, like https://www.example.com/." }, 400);
+    return saved("bing", { apiKey: val("apiKey"), ...(siteUrl ? { siteUrl } : {}) });
+  }
+  if (route === "connections/clarity" && method === "POST") {
+    if (!val("token", 4000)) return home({ error: "Paste the Clarity Data Export token." }, 400);
+    return saved("clarity", { token: val("token", 4000) });
+  }
+  if (route === "connections/dataforseo" && method === "POST") {
+    const market = MARKET_NAMES.includes(val("market") as never) ? val("market") : "india";
+    if (!val("login") || !val("password")) return home({ error: "Enter the DataForSEO API login and API password." }, 400);
+    return saved("dataforseo", { login: val("login", 200), password: val("password", 200), market });
+  }
+  if (route === "connections/pagespeed" && method === "POST") {
+    if (!val("apiKey")) return home({ error: "Paste the Google API key." }, 400);
+    return saved("pagespeed", { apiKey: val("apiKey") });
+  }
+  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed)\/remove$/.exec(route);
+  if (removeMatch && method === "POST") {
+    await store.removeConnection(account.id, removeMatch[1] as keyof Connections);
+    await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${removeMatch[1]}`, outcome: "applied", params: { removed: true } });
+    return redirect(res, "/?n=removed");
+  }
+
+  // Google connection.
+  const listGoogleSites = deps.listGoogleSites ?? (googleReady ? defaultListGoogleSites(config) : null);
+  if (route === "connect/google" && method === "GET") return googleReady ? startGoogle("connect") : redirect(res, "/");
+  if (route === "connect/google/callback" && method === "GET") {
+    if (!googleReady || !stateOk("connect")) return home({ error: "The Google connection expired or came from somewhere else. Try again." }, 400);
+    try {
+      const refreshToken = await googleConnect(config, query.get("code") ?? "", deps.fetch);
+      const available = listGoogleSites ? await listGoogleSites(refreshToken).catch(() => []) : [];
+      const site = (await store.connections(account.id)).site;
+      const guess = site ? available.filter((s) => s.includes(new URL(site.url).hostname.replace(/^www\./, ""))) : [];
+      await store.setConnection(account.id, "google", { refreshToken, gscSites: guess.slice(0, 1), available, connectedAt: new Date().toISOString() });
+      await store.log(account.id, { who, tool: null, resource: "settings", target: "connection google", outcome: "applied" });
+      return redirect(res, "/?n=google", { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+    } catch (e) {
+      console.error("Google connect failed:", e);
+      return home({ error: `Google wasn't connected: ${(e as Error).message}` }, 400);
+    }
+  }
+  if ((route === "connections/google/settings" || route === "connections/google/refresh") && method === "POST") {
+    const g = (await store.connections(account.id)).google;
+    if (!g) return home({ error: "Connect Google first." }, 400);
+    if (route === "connections/google/refresh") {
+      try {
+        g.available = listGoogleSites ? await listGoogleSites(g.refreshToken) : g.available;
+      } catch (e) {
+        return home({ error: `Google didn't answer: ${(e as Error).message}` }, 502);
+      }
+      g.gscSites = g.gscSites.filter((s) => g.available?.includes(s));
+      return saved("google", g, "refreshed");
+    }
+    const picked = all("gsc");
+    const ga4 = val("ga4", 20).replace(/^properties\//, "");
+    if (ga4 && !/^\d+$/.test(ga4)) return home({ error: "The GA4 property id is a number (Analytics > Admin > Property details), not the G- measurement id." }, 400);
+    g.gscSites = picked.filter((s) => g.available?.includes(s)).slice(0, 20);
+    g.ga4PropertyId = ga4 || undefined;
+    return saved("google", g, "googlesaved");
+  }
+
+  if (route === "password" && method === "POST") {
+    const password = f.password ?? "";
+    if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return home({ error: `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` }, 400);
+    if (password !== (f.confirm ?? "")) return home({ error: "The two passwords don't match." }, 400);
+    await store.setPassword(account.id, await hashPassword(password));
+    const fresh = (await store.account(account.id))!;
+    return redirect(res, "/?n=password", { "set-cookie": cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, fresh.id, fresh.sessionVersion), SESSION_HOURS * 3600) });
+  }
+
+  if (route === "account/delete" && method === "POST") {
+    if (normalEmail(f.confirm ?? "") !== account.email) return home({ error: "Type your email exactly to delete the account." }, 400);
+    await store.deleteAccount(account.id);
+    return endSession("/login?n=deleted");
+  }
+
+  return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));
+}

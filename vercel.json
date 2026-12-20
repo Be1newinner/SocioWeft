@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "rewrites": [
+    { "source": "/mcp", "destination": "/api/mcp" },
+    { "source": "/((?!api/).*)", "destination": "/api/dashboard?route=$1" }
+  ],
+  "functions": {
+    "api/mcp.ts": { "maxDuration": 60 },
+    "api/dashboard.ts": { "maxDuration": 15 }
+  }
+}

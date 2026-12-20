@@ -1,0 +1,77 @@
+import { randomBytes } from "node:crypto";
+import { attachDatabasePool } from "@vercel/functions";
+import { Pool } from "pg";
+import { MemoryRedis, UpstashRedis, type Redis } from "./redis.js";
+import { ExternalStore, Sealer } from "./store.js";
+
+/**
+ * Settings of the external MCP and its settings page, from the environment
+ * (see env.sample). Nothing here is shared with the admin panel, and no
+ * service keys live here: each account connects its own.
+ */
+export interface DashboardConfig {
+  /** The app's own address, e.g. https://mcp.shipsar.com: links in emails and Google's redirects. */
+  publicUrl: string | null;
+  /** Signs the session cookie. At least 32 characters. */
+  sessionSecret: string | null;
+  /** The app's Google OAuth client: "Sign in with Google" and each account's "Connect Google". */
+  google: { clientId: string; clientSecret: string } | null;
+  /** True when cookies must be Secure (anything but plain http://). */
+  secureCookies: boolean;
+}
+
+export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): DashboardConfig {
+  const publicUrl = env.DASHBOARD_URL?.trim().replace(/\/+$/, "") || null;
+  const secret = env.SESSION_SECRET?.trim() || null;
+  const id = env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  return {
+    publicUrl,
+    sessionSecret: secret && secret.length >= 32 ? secret : null,
+    google: id && clientSecret ? { clientId: id, clientSecret } : null,
+    secureCookies: !publicUrl?.startsWith("http://"),
+  };
+}
+
+let warned = false;
+const warnOnce = (msg: string) => {
+  if (!warned) console.warn(msg);
+  warned = true;
+};
+
+/** One small pool per warm function; Vercel closes idle clients before an instance is suspended. */
+function openPool(url: string): Pool {
+  const pool = new Pool({ connectionString: url, max: 3, idleTimeoutMillis: 5_000, connectionTimeoutMillis: 10_000 });
+  // A connection the server closes (restart, idle timeout) must not crash the process.
+  pool.on("error", (e) => console.error("[external db] idle client error", e));
+  if (process.env.VERCEL) attachDatabasePool(pool);
+  return pool;
+}
+
+/**
+ * The external MCP's own stores:
+ * - EXTERNAL_DATABASE_URL: its own Postgres database (accounts, tokens,
+ *   connections, log). Required, also locally.
+ * - EXTERNAL_REDIS_REST_URL / _TOKEN: its own Upstash Redis, only for rate
+ *   limits and one-time email links. Required on Vercel; a local run without
+ *   it keeps those in memory.
+ * - ENCRYPTION_KEY: encrypts each account's connections. Required on Vercel;
+ *   a local run without it uses a throwaway key.
+ */
+export function openStore(env: NodeJS.ProcessEnv = process.env): ExternalStore {
+  const dbUrl = env.EXTERNAL_DATABASE_URL?.trim();
+  const url = env.EXTERNAL_REDIS_REST_URL?.trim();
+  const token = env.EXTERNAL_REDIS_REST_TOKEN?.trim();
+  const key = env.ENCRYPTION_KEY?.trim();
+  if (!dbUrl) throw new Error("Missing EXTERNAL_DATABASE_URL (the external MCP's own Postgres database).");
+  if (env.VERCEL && (!url || !token)) throw new Error("Missing EXTERNAL_REDIS_REST_URL / EXTERNAL_REDIS_REST_TOKEN (the external MCP's own Upstash Redis, for rate limits and email links).");
+  if (env.VERCEL && !key) throw new Error("Missing ENCRYPTION_KEY (openssl rand -hex 32): it encrypts each account's connections.");
+  let redis: Redis;
+  if (url && token) redis = new UpstashRedis(url, token);
+  else {
+    warnOnce("EXTERNAL_REDIS_REST_URL isn't set: rate limits and email links are kept in memory (lost on restart).");
+    redis = new MemoryRedis();
+  }
+  if (!key) warnOnce("ENCRYPTION_KEY isn't set: using a throwaway key, so saved connections can't be read after a restart.");
+  return new ExternalStore(openPool(dbUrl), redis, new Sealer(key || randomBytes(32).toString("hex")));
+}

@@ -1,0 +1,49 @@
+import { createServer } from "node:http";
+import { handleDashboard, type Form } from "./dashboard/handler.js";
+import { deps, handleMcp } from "./handler.js";
+
+/**
+ * Runs the external MCP and its settings page as a plain Node server, for
+ * local testing or a VPS behind an HTTPS reverse proxy. Listens on 127.0.0.1.
+ */
+const port = Number(process.env.PORT) || 3333;
+
+async function readBody(req: import("node:http").IncomingMessage): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 4_000_000) return null;
+    chunks.push(c as Buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+createServer(async (req, res) => {
+  const path = new URL(req.url ?? "/", "http://localhost").pathname;
+  if (path === "/health") return void res.writeHead(200, { "content-type": "text/plain" }).end("ok");
+  const raw = req.method === "POST" ? await readBody(req) : "";
+  if (raw === null) return void res.writeHead(413).end();
+
+  if (path === "/mcp" || path === "/api/mcp") {
+    let body: unknown;
+    if (req.method === "POST") {
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        return void res.writeHead(400, { "content-type": "application/json" }).end(JSON.stringify({ error: "Body must be JSON" }));
+      }
+    }
+    return handleMcp(req, res, body);
+  }
+  let form: Form | undefined;
+  if (req.method === "POST") {
+    form = {};
+    for (const [k, v] of new URLSearchParams(raw)) {
+      const had = form[k];
+      form[k] = had === undefined ? v : Array.isArray(had) ? [...had, v] : [had, v];
+    }
+  }
+  const d = deps();
+  await handleDashboard(req, res, form, { store: d.store, config: d.config, mailer: d.mailer });
+}).listen(port, "127.0.0.1", () => console.log(`Shipsar external MCP: http://127.0.0.1:${port}/ (settings) and http://127.0.0.1:${port}/mcp`));

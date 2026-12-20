@@ -1,0 +1,531 @@
+import { MARKET_NAMES } from "../dataforseo/client.js";
+import type { Account, Connections, LogEntry, TokenRow } from "../external/store.js";
+import { LOGO_MARK } from "./brand.js";
+
+/**
+ * Plain server-rendered HTML: no scripts, forms post back to the same origin.
+ * The CSP allows inline styles and data: images only, so the look is all CSS,
+ * system fonts, inline SVG and the logo mark as a data URI (brand.ts).
+ *
+ * Design: "patch bay". An ink masthead carries the access switch and a board
+ * with one status lamp per service; the workspace below is Shipsar's warm
+ * ground, with each setting as a labeled row rather than a stack of cards.
+ * Colors come from the Shipsar site (frontend/app/globals.css) and its logo.
+ */
+
+export const esc = (v: unknown) =>
+  String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+const when = (iso: string | null | undefined) =>
+  iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) : "never";
+
+const STYLE = `
+:root{color-scheme:light dark;
+--ground:#f6f3ee;--surface:#fffdf9;--sand:#ede7dc;--ink:#14213d;--ink-soft:#4a5672;--line:#e5dfd3;--line-strong:#d6cebf;
+--coral:#ef6a4c;--on-coral:#14213d;--link:#33639e;
+--good:#1d7346;--good-bg:#dff0e5;--bad:#b3261e;--bad-bg:#fbe4df;--warn:#7d5200;--warn-bg:#fbecc8;
+--mast:#14213d;--mast-2:#1c2b4d;--mast-fg:#f6f3ee;--mast-soft:#b4bdd0;--mast-line:#2c3b5e;
+--lamp-off:#b9b0a1;--lamp-on:#3fbf74;--lamp-warn:#f5c451;
+--font:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+--mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+--r-sm:6px;--r-md:10px;--r-lg:16px}
+@media (prefers-color-scheme:dark){:root{
+--ground:#0c1322;--surface:#121b2e;--sand:#1a2540;--ink:#eef0f5;--ink-soft:#a9b3c8;--line:#24304b;--line-strong:#33415f;
+--coral:#f2805f;--link:#9cbde3;
+--good:#74d49f;--good-bg:#12301f;--bad:#ff9d8f;--bad-bg:#3a1713;--warn:#f5c451;--warn-bg:#352708;
+--mast:#080d19;--mast-2:#111a2e;--mast-line:#22304d;--lamp-off:#56607a}}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.55 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--link);text-underline-offset:2px}a:hover{text-decoration-thickness:2px}
+h1,h2,h3{margin:0;font-weight:800;letter-spacing:-.02em;line-height:1.15;text-wrap:balance}
+h2{font-size:22px}h3{font-size:16px;letter-spacing:-.01em}
+p{margin:0}
+.soft{color:var(--ink-soft)}.small{font-size:13px}
+.mono,code{font-family:var(--mono);font-size:12.5px;word-break:break-all}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+:focus-visible{outline:2px solid var(--coral);outline-offset:2px}
+
+/* Controls */
+.btn{font:inherit;font-size:14px;font-weight:600;line-height:1.2;padding:9px 16px;min-height:42px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn:hover{border-color:var(--ink-soft)}
+.btn.primary{background:var(--coral);border-color:var(--coral);color:var(--on-coral)}
+.btn.primary:hover{filter:brightness(1.06)}
+.btn.danger{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 40%,transparent);background:transparent}
+.btn.danger:hover{background:var(--bad-bg)}
+.btn.block{width:100%}
+input,select{font:inherit;font-size:15px;padding:9px 12px;min-height:42px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);min-width:0;max-width:100%;width:100%}
+input::placeholder{color:color-mix(in srgb,var(--ink-soft) 75%,transparent)}
+input:focus,select:focus{outline:2px solid var(--coral);outline-offset:0;border-color:transparent}
+input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:var(--coral);margin:0;flex:none}
+.field{display:grid;gap:5px;font-size:13px;font-weight:600;color:var(--ink);flex:1 1 220px;min-width:0}
+.field .hint{font-weight:400;color:var(--ink-soft)}
+.fields{display:flex;flex-wrap:wrap;gap:12px;align-items:end}
+.fields .btn{flex:none}
+@media (max-width:519px){.fields .btn{flex:1 1 100%}}
+form{margin:0}
+
+/* Status */
+.tag{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--sand);color:var(--ink-soft)}
+.tag.on{background:var(--good-bg);color:var(--good)}.tag.off{background:var(--bad-bg);color:var(--bad)}.tag.warn{background:var(--warn-bg);color:var(--warn)}
+.lamp{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--lamp-off);flex:none}
+.lamp.on{background:var(--lamp-on);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-on) 25%,transparent)}
+.lamp.warn{background:var(--lamp-warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--lamp-warn) 25%,transparent)}
+.alert{display:flex;gap:10px;align-items:flex-start;border-radius:var(--r-md);padding:12px 14px;margin:0 0 20px;font-size:14px;font-weight:500;border:1px solid transparent}
+.alert.error{background:var(--bad-bg);color:var(--bad);border-color:color-mix(in srgb,var(--bad) 25%,transparent)}
+.alert.ok{background:var(--good-bg);color:var(--good);border-color:color-mix(in srgb,var(--good) 25%,transparent)}
+.alert svg{flex:none;margin-top:2px}
+.form-card .alert{margin:0}
+
+/* Brand */
+.brand{flex:none;display:inline-flex;align-items:center;gap:10px;color:inherit;text-decoration:none}
+.brand img{height:26px;width:auto;display:block}
+.brand b{font-size:16px;font-weight:800;letter-spacing:-.01em;white-space:nowrap}
+.brand span{font-size:12px;color:var(--mast-soft);font-weight:500}
+
+/* Masthead (signed in) */
+.wrap{max-width:1120px;margin:0 auto;padding:0 20px}
+.mast{background:var(--mast);color:var(--mast-fg);border-bottom:1px solid var(--mast-line)}
+.mast-top{display:flex;flex-wrap:nowrap;gap:12px;align-items:center;justify-content:space-between;padding-top:14px;padding-bottom:14px;border-bottom:1px solid var(--mast-line)}
+.who{display:flex;align-items:center;gap:12px;font-size:13px;color:var(--mast-soft);min-width:0}
+.who .email{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+@media (max-width:519px){.brand span{display:none}.who .email{max-width:34vw}}
+.mast .btn{background:transparent;color:var(--mast-fg);border-color:var(--mast-line)}
+.mast .btn:hover{border-color:var(--mast-soft)}
+.mast .btn.primary{background:var(--coral);border-color:var(--coral);color:var(--on-coral)}
+.hero{display:grid;gap:28px;padding-top:36px;padding-bottom:32px}
+.state{display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:var(--mast-soft)}
+.hero h1{font-size:clamp(32px,5.4vw,52px);line-height:1.03;margin:12px 0;max-width:14ch}
+.hero p{color:var(--mast-soft);max-width:52ch}
+.hero form{margin-top:22px}
+.board{background:var(--mast-2);border:1px solid var(--mast-line);border-radius:var(--r-lg);padding:16px}
+.board h2{font-size:13px;font-weight:700;letter-spacing:0;color:var(--mast-soft);margin:0 0 10px}
+.board ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.board a{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:var(--r-sm);color:var(--mast-fg);text-decoration:none;font-size:14px;font-weight:600;min-height:44px;min-width:0}
+.board a span{min-width:0}
+.board a:hover{background:color-mix(in srgb,var(--mast-fg) 8%,transparent)}
+.board a small{display:block;font-size:12px;font-weight:500;color:var(--mast-soft);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.board .count{margin-top:12px;padding-top:12px;border-top:1px solid var(--mast-line);font-size:13px;color:var(--mast-soft);display:flex;flex-wrap:wrap;gap:4px 18px}
+.board .count b{color:var(--mast-fg);font-variant-numeric:tabular-nums}
+@media (min-width:880px){.hero{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);align-items:center;padding-top:56px;padding-bottom:52px}}
+
+/* Workspace */
+.work{padding-top:28px;padding-bottom:80px}
+.steps{margin:0 0 40px;padding:18px 20px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg)}
+.steps h2{font-size:17px;margin-bottom:12px}
+.steps ol{list-style:none;margin:0;padding:0;display:grid;gap:10px;counter-reset:s}
+.steps li{display:flex;align-items:center;gap:12px;counter-increment:s;font-size:14px;font-weight:600}
+.steps li::before{content:counter(s);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;flex:none;font-size:13px;font-weight:800;border:1.5px solid var(--line-strong);color:var(--ink-soft)}
+.steps li.done::before{content:"✓";background:var(--good-bg);border-color:transparent;color:var(--good)}
+.steps li.done a{color:var(--ink-soft);font-weight:500;text-decoration:line-through;text-decoration-thickness:1px}
+@media (min-width:880px){.steps ol{grid-template-columns:repeat(4,1fr)}}
+.panel{display:grid;gap:14px 40px;padding:36px 0;border-top:1px solid var(--line);scroll-margin-top:16px}
+.panel:first-of-type{border-top:0;padding-top:4px}
+.panel>header p{margin-top:8px;font-size:14px;color:var(--ink-soft);max-width:40ch}
+@media (min-width:880px){.panel{grid-template-columns:260px minmax(0,1fr)}}
+.body{min-width:0;display:grid;gap:14px;align-content:start}
+
+/* Connections as a patch bay */
+.bays{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);overflow:hidden}
+.bay{padding:18px 20px;border-top:1px solid var(--line);display:grid;gap:12px;scroll-margin-top:16px}
+.bay:first-child{border-top:0}
+.bay-head{display:flex;gap:12px;align-items:flex-start;justify-content:space-between}
+.bay-name{display:flex;gap:12px;align-items:flex-start;min-width:0}
+.bay-name .lamp{margin-top:6px}
+.bay-name .mono{color:var(--ink-soft);display:block;margin-top:3px}
+.bay p{font-size:14px;color:var(--ink-soft)}
+.bay .row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.checks{display:grid;gap:2px;margin:6px 0 0}
+.checks label{display:flex;gap:10px;align-items:center;font-size:14px;padding:7px 10px;border-radius:var(--r-sm);cursor:pointer}
+.checks label:hover{background:var(--sand)}
+.keyline{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;background:var(--sand);border-radius:var(--r-sm);padding:10px 12px}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+legend{font-size:13px;font-weight:600;padding:0}
+
+/* Tokens and log */
+.fresh{border:1.5px solid var(--coral);background:color-mix(in srgb,var(--coral) 9%,var(--surface));border-radius:var(--r-md);padding:16px;display:grid;gap:10px}
+.fresh input{font-family:var(--mono);font-size:13px}
+.table{border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface);overflow-x:auto}
+td.wide{width:1%;text-align:right}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:11px 12px;border-top:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;font-weight:700;color:var(--ink-soft);border-top:0;background:var(--sand)}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+td.mono{word-break:normal;white-space:nowrap}td.mono.wrap{white-space:normal;overflow-wrap:anywhere}
+td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;margin-top:2px}
+@media (max-width:719px){
+  .table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .table tr{display:grid;grid-template-columns:84px minmax(0,1fr);gap:6px 12px;padding:14px;border-top:1px solid var(--line)}
+  .table tbody tr:first-child{border-top:0}
+  .table td{display:contents}
+  .table td::before{content:attr(data-label);font-size:12px;font-weight:700;color:var(--ink-soft);padding-top:1px}
+  .table td>*{justify-self:start}
+  .table td.wide{display:block;grid-column:1/-1;padding:4px 0 0;border:0}.table td.wide::before{content:none}
+  .table td.wide:empty{display:none}
+}
+.empty{border:1.5px dashed var(--line-strong);border-radius:var(--r-lg);padding:22px;text-align:center;color:var(--ink-soft);font-size:14px}
+.danger-zone{border:1px solid color-mix(in srgb,var(--bad) 35%,transparent);border-radius:var(--r-lg);padding:18px 20px;display:grid;gap:10px;margin-top:10px}
+.danger-zone h3{color:var(--bad)}
+.foot{margin-top:24px;font-size:12.5px;color:var(--ink-soft)}
+
+/* Sign-in pages */
+.split{min-height:100vh;display:grid;grid-template-rows:auto 1fr}
+.side{background:var(--mast);color:var(--mast-fg);padding:22px 20px 26px}
+.side .brand{margin-bottom:20px}
+.side h1{font-size:clamp(26px,4.4vw,52px);line-height:1.04;max-width:14ch}
+.side p{color:var(--mast-soft);margin-top:12px;max-width:44ch;font-size:14px}
+.side .diagram{display:none}
+.pane{display:grid;align-items:start;padding:28px 20px 48px}
+.form-card{width:100%;max-width:420px;margin:0 auto;display:grid;gap:18px}
+.form-card h2{font-size:28px}
+.form-card form{display:grid;gap:14px}
+.form-card .field{flex:none}
+.or{display:flex;align-items:center;gap:12px;color:var(--ink-soft);font-size:13px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line-strong)}
+.form-card .alt{font-size:14px;color:var(--ink-soft);padding-top:16px;border-top:1px solid var(--line)}
+@media (max-width:899px){.side p{display:none}}
+@media (min-width:900px){
+  .split{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:none}
+  .side{padding:44px 56px;display:flex;flex-direction:column}
+  .side p{font-size:16px}
+  .side{justify-content:center}.side .brand{position:absolute;top:40px;left:56px;margin:0}.side{position:relative}
+  .side .diagram{display:block;margin-top:48px;max-width:540px}
+  .pane{align-items:center;padding:48px}
+}
+.diagram svg{width:100%;height:auto;display:block}
+.diagram text{font:600 12px var(--font);fill:#f6f3ee}
+.diagram .s{fill:#b4bdd0;font-weight:500;font-size:11px}
+`;
+
+function page(title: string, body: string): string {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="color-scheme" content="light dark"><meta name="theme-color" content="#14213d"><link rel="icon" href="${LOGO_MARK}"><title>${esc(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+}
+
+const ICON_OK = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 8.2l2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_ERR = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5v4.2M8 11.2v.1" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>`;
+
+const alert = (kind: "error" | "ok", text: string | null | undefined) =>
+  text ? `<div class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${kind === "error" ? ICON_ERR : ICON_OK}<span>${esc(text)}</span></div>` : "";
+const APP = "Shipsar external MCP";
+
+const brand = (href = "/") =>
+  `<a class="brand" href="${href}"><img src="${LOGO_MARK}" alt="" width="37" height="26"><b>Shipsar MCP</b><span>for Claude</span></a>`;
+
+/** The sign-in pages' picture: the services wired into Shipsar MCP, and on into Claude. */
+const DIAGRAM = (() => {
+  const sources = ["Search Console", "Analytics", "Bing Webmaster", "Clarity", "DataForSEO", "PageSpeed"];
+  const colors = ["#f7931e", "#e92d6c", "#9d8cff", "#ef6a4c", "#f5c451", "#8fb3d9"];
+  const hubY = 136;
+  const rows = sources
+    .map((s, i) => {
+      const y = 4 + i * 46;
+      const mid = y + 16;
+      return `<path d="M151 ${mid} C192 ${mid} 192 ${hubY} 226 ${hubY}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linecap="round"/><rect x="0.5" y="${y}" width="150" height="32" rx="8" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".18"/><circle cx="16" cy="${mid}" r="4" fill="${colors[i]}"/><text x="29" y="${mid + 4}">${s}</text>`;
+    })
+    .join("");
+  return `<div class="diagram"><svg viewBox="0 0 442 280" role="img" aria-label="Search Console, Analytics, Bing Webmaster, Clarity, DataForSEO and PageSpeed connect to Shipsar MCP, which Claude reads with your token">${rows}<rect x="226" y="${hubY - 36}" width="110" height="72" rx="12" fill="#f6f3ee"/><image href="${LOGO_MARK}" x="265" y="${hubY - 26}" width="32" height="22"/><text x="281" y="${hubY + 20}" text-anchor="middle" style="fill:#14213d;font-weight:800">Shipsar MCP</text><path d="M336 ${hubY} L370 ${hubY}" stroke="#ef6a4c" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/><text x="353" y="${hubY - 10}" text-anchor="middle" class="s">token</text><rect x="370" y="${hubY - 22}" width="72" height="44" rx="22" fill="#ef6a4c"/><text x="406" y="${hubY + 4}" text-anchor="middle" style="fill:#14213d;font-weight:800">Claude</text></svg></div>`;
+})();
+
+function authShell(title: string, inner: string): string {
+  return page(
+    `${title} · ${APP}`,
+    `<div class="split"><aside class="side">${brand("/login")}
+      <h1>Your site's search data, inside Claude.</h1>
+      <p>Connect Search Console, Analytics, Bing, Clarity, DataForSEO and PageSpeed once. Claude then reads them with your own token, read only, on your own accounts.</p>
+      ${DIAGRAM}</aside>
+    <main class="pane"><div class="form-card">${inner}</div></main></div>`,
+  );
+}
+
+/** A visible label over its input. `hint` is trusted HTML. */
+const field = (label: string, input: string, hint = "") =>
+  `<label class="field"><span>${esc(label)}${hint ? ` <span class="hint">${hint}</span>` : ""}</span>${input}</label>`;
+
+export interface AuthPageOpts {
+  error?: string | null;
+  notice?: string | null;
+  googleReady: boolean;
+  emailReady: boolean;
+  setupProblem?: string | null;
+}
+
+const G_LOGO = `<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.6-.4-3.9z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.1H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.6-.4-3.9z"/></svg>`;
+const googleButton = (label: string) => `<a class="btn block" href="/login/google">${G_LOGO}${esc(label)}</a>`;
+
+export function loginPage(o: AuthPageOpts): string {
+  const google = o.googleReady ? googleButton("Sign in with Google") : "";
+  const email = `<form method="post" action="/login">
+      ${field("Email", `<input name="email" type="email" autocomplete="username" required>`)}
+      ${field("Password", `<input name="password" type="password" autocomplete="current-password" required>`)}
+      <button class="btn primary block" type="submit">Sign in</button>
+    </form>
+    <p class="small"><a href="/forgot">Forgot your password?</a></p>`;
+  return authShell(
+    "Sign in",
+    `<div><h2>Welcome back</h2><p class="soft" style="margin-top:6px">Sign in to manage your connections and tokens.</p></div>
+    ${alert("error", o.setupProblem)}${alert("ok", o.notice)}${alert("error", o.error)}
+    ${google}${google ? `<div class="or">or with email</div>` : ""}${email}
+    <p class="alt">No account yet? <a href="/signup">Create one, it's free</a>.</p>`,
+  );
+}
+
+export function signupPage(o: AuthPageOpts): string {
+  const google = o.googleReady ? googleButton("Sign up with Google") : "";
+  const email = o.emailReady
+    ? `<form method="post" action="/signup">
+        ${field("Email", `<input name="email" type="email" autocomplete="email" required>`)}
+        ${field("Password", `<input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password" required>`, "12 characters or more")}
+        <button class="btn primary block" type="submit">Create account</button>
+      </form>`
+    : `<p class="soft">Sign-up with email isn't available on this server yet (it can't send emails). ${o.googleReady ? "Use Google above." : ""}</p>`;
+  return authShell(
+    "Create an account",
+    `<div><h2>Create an account</h2><p class="soft" style="margin-top:6px">Free. Your account, tokens and connected services are yours alone.</p></div>
+    ${alert("error", o.setupProblem)}${alert("error", o.error)}${google}${google ? `<div class="or">or with email</div>` : ""}${email}
+    <p class="alt">Already have one? <a href="/login">Sign in</a>.</p>`,
+  );
+}
+
+export function checkEmailPage(email: string, what: "confirm" | "reset"): string {
+  return authShell(
+    "Check your email",
+    `<div><h2>Check your email</h2><p style="margin-top:10px">If <strong>${esc(email)}</strong> ${what === "confirm" ? "can sign up" : "has an account"}, we've sent it a link to ${what === "confirm" ? "confirm the address" : "set a new password"}. It works once, for ${what === "confirm" ? "24 hours" : "1 hour"}.</p></div>
+    <p class="alt"><a href="/login">Back to sign in</a></p>`,
+  );
+}
+
+export function forgotPage(error?: string | null): string {
+  return authShell(
+    "Forgot password",
+    `<div><h2>Reset your password</h2><p class="soft" style="margin-top:6px">We'll email you a link to choose a new one.</p></div>${alert("error", error)}
+    <form method="post" action="/forgot">${field("Email", `<input name="email" type="email" autocomplete="email" required>`)}<button class="btn primary block" type="submit">Send a reset link</button></form>
+    <p class="alt"><a href="/login">Back to sign in</a></p>`,
+  );
+}
+
+export function resetPage(token: string, error?: string | null): string {
+  return authShell(
+    "New password",
+    `<div><h2>Choose a new password</h2><p class="soft" style="margin-top:6px">Every other session is signed out once you save it.</p></div>${alert("error", error)}
+    <form method="post" action="/reset"><input type="hidden" name="t" value="${esc(token)}">
+      ${field("New password", `<input name="password" type="password" minlength="12" maxlength="200" autocomplete="new-password" required>`, "12 characters or more")}
+      ${field("Repeat it", `<input name="confirm" type="password" minlength="12" maxlength="200" autocomplete="new-password" required>`)}
+      <button class="btn primary block" type="submit">Save password</button></form>`,
+  );
+}
+
+export function messagePage(title: string, text: string, link = { href: "/login", label: "Sign in" }): string {
+  return authShell(title, `<div><h2>${esc(title)}</h2><p style="margin-top:10px">${esc(text)}</p></div><p><a class="btn primary" href="${esc(link.href)}">${esc(link.label)}</a></p>`);
+}
+
+export interface HomeView {
+  account: Account;
+  mcpUrl: string;
+  tokens: TokenRow[];
+  log: LogEntry[];
+  connections: Connections;
+  googleReady: boolean;
+  newToken?: { name: string; token: string } | null;
+  notice?: string | null;
+  error?: string | null;
+}
+
+const OUTCOME_TAG: Record<string, string> = {
+  read: `<span class="tag">Read</span>`,
+  dry_run: `<span class="tag warn">Dry run</span>`,
+  applied: `<span class="tag on">Done</span>`,
+  failed: `<span class="tag off">Failed</span>`,
+  blocked: `<span class="tag off">Blocked</span>`,
+};
+
+type Lamp = "on" | "off" | "warn";
+const lamp = (l: Lamp) => `<span class="lamp${l === "off" ? "" : ` ${l}`}" aria-hidden="true"></span>`;
+const tag = (l: Lamp, label: string) => `<span class="tag${l === "off" ? "" : ` ${l}`}">${esc(label)}</span>`;
+const removeButton = (service: string) =>
+  `<form method="post" action="/connections/${service}/remove"><button class="btn danger" type="submit">Remove</button></form>`;
+
+interface ServiceView {
+  id: string;
+  title: string;
+  short: string;
+  tools: string;
+  lamp: Lamp;
+  label: string;
+  body: string;
+}
+
+function services(v: HomeView): ServiceView[] {
+  const c = v.connections;
+  const g = c.google;
+  const googleBody = !v.googleReady
+    ? `<p>Not available on this server yet (its Google OAuth client isn't set up).</p>`
+    : !g
+      ? `<p>Read-only access to your Search Console and Analytics. Google asks you to allow it.</p><div class="row"><a class="btn primary" href="/connect/google">Connect Google</a></div>`
+      : `<p>Connected ${esc(when(g.connectedAt))}. Read only.</p>
+        <form method="post" action="/connections/google/settings" style="display:grid;gap:16px">
+          <fieldset><legend>Search Console properties the tools may read <span class="soft" style="font-weight:400">(the first ticked is the default)</span></legend>
+          <div class="checks">${
+            (g.available ?? []).length
+              ? (g.available ?? []).map((s) => `<label><input type="checkbox" name="gsc" value="${esc(s)}"${g.gscSites.includes(s) ? " checked" : ""}> <span class="mono">${esc(s)}</span></label>`).join("")
+              : `<p>This Google account can't see any Search Console property. Add it as a user in Search Console, then refresh the list.</p>`
+          }</div></fieldset>
+          <div class="fields">${field("GA4 property id", `<input name="ga4" inputmode="numeric" pattern="[0-9]*" maxlength="20" value="${esc(g.ga4PropertyId ?? "")}" placeholder="412345678">`, "Analytics &gt; Admin &gt; Property details")}<button class="btn primary" type="submit">Save</button></div>
+        </form>
+        <div class="row"><form method="post" action="/connections/google/refresh"><button class="btn" type="submit">Refresh property list</button></form>${removeButton("google")}</div>`;
+
+  // Once saved, Replace sits beside Remove; the form attribute ties it to its own form.
+  const keyForm = (service: string, fields: string, saved: boolean, help: string) =>
+    saved
+      ? `<p>${help}</p><form method="post" action="/connections/${service}" id="f-${service}"><div class="fields">${fields}</div></form><div class="row"><button class="btn" type="submit" form="f-${service}">Replace</button>${removeButton(service)}</div>`
+      : `<p>${help}</p><form method="post" action="/connections/${service}"><div class="fields">${fields}<button class="btn primary" type="submit">Save</button></div></form>`;
+  const secret = (name: string, label: string, hint = "") => field(label, `<input name="${name}" type="password" autocomplete="off" required>`, hint);
+  const market = c.dataforseo?.market ?? "india";
+  const yes = (on: boolean): Lamp => (on ? "on" : "off");
+
+  return [
+    { id: "google", title: "Google Search Console and Analytics", short: "Google", tools: "gsc_* ga_*", lamp: yes(Boolean(g)), label: g ? "Connected" : "Not connected", body: googleBody },
+    {
+      id: "bing",
+      title: "Bing Webmaster Tools",
+      short: "Bing",
+      tools: "bing_*",
+      lamp: yes(Boolean(c.bing)),
+      label: c.bing ? "Connected" : "Not connected",
+      body: keyForm("bing", `${secret("apiKey", "API key")}${field("Site as Bing lists it", `<input name="siteUrl" type="url" value="${esc(c.bing?.siteUrl ?? "")}">`, "optional")}`, Boolean(c.bing), "bing.com/webmasters &gt; Settings &gt; API access &gt; API Key."),
+    },
+    { id: "clarity", title: "Microsoft Clarity", short: "Clarity", tools: "clarity_insights", lamp: yes(Boolean(c.clarity)), label: c.clarity ? "Connected" : "Not connected", body: keyForm("clarity", secret("token", "Data Export token"), Boolean(c.clarity), "Clarity &gt; your project &gt; Settings &gt; Data Export &gt; Generate new API token.") },
+    {
+      id: "dataforseo",
+      title: "DataForSEO",
+      short: "DataForSEO",
+      tools: "keyword_* serp_check rank_check …",
+      lamp: yes(Boolean(c.dataforseo)),
+      label: c.dataforseo ? "Connected" : "Not connected",
+      body: keyForm(
+        "dataforseo",
+        `${field("API login", `<input name="login" autocomplete="off" required>`)}${secret("password", "API password")}${field("Default country", `<select name="market">${MARKET_NAMES.map((m) => `<option value="${m}"${m === market ? " selected" : ""}>${m.replace(/_/g, " ")}</option>`).join("")}</select>`)}`,
+        Boolean(c.dataforseo),
+        "You pay DataForSEO per call. app.dataforseo.com &gt; API Access: the API login and API password, not your sign-in password.",
+      ),
+    },
+    {
+      id: "pagespeed",
+      title: "PageSpeed Insights",
+      short: "PageSpeed",
+      tools: "pagespeed_check",
+      lamp: c.pagespeed ? "on" : "warn",
+      label: c.pagespeed ? "Own key" : "Shared quota",
+      body: keyForm("pagespeed", secret("apiKey", "Google API key", "optional"), Boolean(c.pagespeed), "Works without a key on Google's shared quota, which often runs out. A Google API key with the PageSpeed Insights API enabled avoids that."),
+    },
+    {
+      id: "indexnow",
+      title: "IndexNow",
+      short: "IndexNow",
+      tools: "indexnow_submit",
+      lamp: c.site && c.indexnow ? "on" : "off",
+      label: c.site ? "Key ready" : "Needs website",
+      body:
+        c.site && c.indexnow
+          ? `<p>Your site must serve this key as a text file before submissions are accepted:</p><div class="keyline"><span class="mono">${esc(`${c.site.url}/${c.indexnow.key}.txt`)}</span></div><p>The file contains only <span class="mono">${esc(c.indexnow.key)}</span>.</p>`
+          : `<p>Set <a href="#site">your website</a> first. A key then appears here for your site to serve.</p>`,
+    },
+    { id: "instagram", title: "Instagram", short: "Instagram", tools: "none yet", lamp: "off", label: "Coming soon", body: `<p>Coming next. It needs an Instagram business or creator account linked to a Facebook page.</p>` },
+  ];
+}
+
+function connectionsSection(list: ServiceView[]): string {
+  const bays = list
+    .map(
+      (s) =>
+        `<div class="bay" id="c-${s.id}"><div class="bay-head"><div class="bay-name">${lamp(s.lamp)}<div><h3>${esc(s.title)}</h3><span class="mono">${esc(s.tools)}</span></div></div>${tag(s.lamp, s.label)}</div>${s.body}</div>`,
+    )
+    .join("");
+  return `<section class="panel" id="connections"><header><h2>Connections</h2><p>Each one is used only by this account's tools. Keys are stored encrypted and never shown again.</p></header>
+    <div class="body"><div class="bays">${bays}</div></div></section>`;
+}
+
+export function homePage(v: HomeView): string {
+  const a = v.account;
+  const site = v.connections.site;
+  const list = services(v);
+  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed"].includes(s.id));
+  const live = keyed.filter((s) => s.lamp === "on").length;
+  const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
+
+  const board = `<nav class="board" aria-labelledby="board-title"><h2 id="board-title">Your setup</h2><ul>
+      <li><a href="#site">${lamp(site ? "on" : "off")}<span>Website<small>${site ? esc(site.url.replace(/^https?:\/\//, "")) : "Not set"}</small></span></a></li>
+      ${list
+        .filter((s) => s.id !== "instagram")
+        .map((s) => `<li><a href="#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
+        .join("")}
+    </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${activeTokens}</b> active ${activeTokens === 1 ? "token" : "tokens"}</span></p></nav>`;
+
+  const hero = `<div class="wrap hero" id="access"><div>
+      <p class="state">${lamp(a.enabled ? "on" : "off")}MCP access is ${a.enabled ? "on" : "off"}</p>
+      <h1>${a.enabled ? "Claude can use your tools." : "Your tools are switched off."}</h1>
+      <p>${a.enabled ? "Your connectors can use the tools." : "Every tool call is refused and logged as blocked."} Last changed ${esc(when(a.enabledAt))}.</p>
+      <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form>
+    </div>${board}</div>`;
+
+  const mast = `<header class="mast"><div class="wrap mast-top">${brand()}
+      <form method="post" action="/logout" class="who"><span class="email">${esc(a.email)}</span><button class="btn" type="submit">Sign out</button></form></div>${hero}</header>`;
+
+  const steps: [string, string, boolean][] = [
+    ["#site", "Set your website", Boolean(site)],
+    ["#connections", "Connect a service", live > 0],
+    ["#tokens", "Make a connector token", activeTokens > 0],
+    ["#access", "Turn access on", a.enabled],
+  ];
+  const stepsBox = steps.every(([, , done]) => done)
+    ? ""
+    : `<div class="steps"><h2 id="steps-title">Four steps to use it in Claude</h2><ol aria-labelledby="steps-title">${steps
+        .map(([href, label, done]) => `<li${done ? ` class="done"` : ""}><a href="${href}">${label}</a>${done ? `<span class="sr"> (done)</span>` : ""}</li>`)
+        .join("")}</ol></div>`;
+
+  const websiteSection = `<section class="panel" id="site"><header><h2>Your website</h2><p>The site the audit, IndexNow, rank checks and Bing use. Tools stay off until it is set.</p></header>
+    <div class="body"><form method="post" action="/site"><div class="fields">${field("Website address", `<input name="url" type="url" required placeholder="https://www.yoursite.com" value="${esc(site?.url ?? "")}">`)}<button class="btn${site ? "" : " primary"}" type="submit">${site ? "Change" : "Save"}</button></div></form></div></section>`;
+
+  const fresh = v.newToken
+    ? `<div class="fresh" role="status"><p><strong>Copy the token for ${esc(v.newToken.name)} now.</strong> It isn't shown again; only a hash is kept.</p>
+        <input readonly value="${esc(v.newToken.token)}" aria-label="New token">
+        <p class="small soft">Connector URL: <span class="mono">${esc(v.mcpUrl)}?key=${esc(v.newToken.token)}</span></p></div>`
+    : "";
+  const tokenRows = v.tokens.length
+    ? `<div class="table"><table><thead><tr><th>Name</th><th>Token</th><th>Made</th><th>Last used</th><th>Status</th><th><span class="sr">Actions</span></th></tr></thead><tbody>${v.tokens
+        .map(
+          (t) =>
+            `<tr><td data-label="Name"><strong>${esc(t.name)}</strong></td><td data-label="Token" class="mono">${esc(t.prefix)}…</td><td data-label="Made" class="num">${esc(when(t.createdAt))}</td><td data-label="Last used" class="num">${esc(when(t.lastUsedAt))}</td><td data-label="Status">${t.revokedAt ? `<span><span class="tag off">Revoked</span><span class="small soft" style="display:block;margin-top:3px;white-space:nowrap">${esc(when(t.revokedAt))}</span></span>` : `<span class="tag on">Active</span>`}</td><td class="wide">${t.revokedAt ? "" : `<form method="post" action="/tokens/revoke"><input type="hidden" name="id" value="${esc(t.id)}"><button class="btn danger" type="submit">Revoke</button></form>`}</td></tr>`,
+        )
+        .join("")}</tbody></table></div>`
+    : `<div class="empty">No tokens yet. Make one for each place you use Claude.</div>`;
+  const tokensSection = `<section class="panel" id="tokens"><header><h2>Connector tokens</h2><p>Each Claude connector signs in with its own token. Revoke a token to cut that connector off.</p></header>
+      <div class="body"><div class="keyline small"><span class="soft">Connector URL</span><span class="mono">${esc(v.mcpUrl)}?key=TOKEN</span></div>
+      <form method="post" action="/tokens"><div class="fields">${field("Token name", `<input name="name" maxlength="60" required placeholder="Claude on my laptop">`)}<button class="btn primary" type="submit">Make token</button></div></form>
+      ${fresh}${tokenRows}</div></section>`;
+
+  const logSection = `<section class="panel" id="activity"><header><h2>Activity</h2><p>${v.log.length ? `The latest ${v.log.length} ${v.log.length === 1 ? "entry" : "entries"} (the log keeps 1,000). ` : ""}Tool arguments only, never keys or answers.</p></header>
+      <div class="body">${
+        v.log.length
+          ? `<div class="table"><table><thead><tr><th>When</th><th>Who</th><th>Tool</th><th>Target</th><th>Result</th></tr></thead><tbody>${v.log
+              .map(
+                (e) =>
+                  `<tr><td data-label="When" class="num">${esc(when(e.at))}</td><td data-label="Who">${esc(e.who)}</td><td data-label="Tool" class="mono">${esc(e.tool ?? e.resource)}</td><td data-label="Target" class="mono wrap">${esc(e.target ?? "")}${e.error ? `<span class="err">${esc(e.error)}</span>` : ""}</td><td data-label="Result">${OUTCOME_TAG[e.outcome] ?? esc(e.outcome)}</td></tr>`,
+              )
+              .join("")}</tbody></table></div>`
+          : `<div class="empty">Nothing logged yet. Calls from Claude and changes made here show up in this list.</div>`
+      }</div></section>`;
+
+  const accountSection = `<section class="panel" id="account"><header><h2>Your account</h2><p>${a.hasPassword ? "Change your password. Every other session is signed out." : "You sign in with Google. Set a password to sign in with email too."} At least 12 characters.</p></header>
+      <div class="body"><form method="post" action="/password"><input type="hidden" name="email" value="${esc(a.email)}" autocomplete="username"><div class="fields">
+      ${field("New password", `<input name="password" type="password" minlength="12" maxlength="200" required autocomplete="new-password">`)}
+      ${field("Repeat it", `<input name="confirm" type="password" minlength="12" maxlength="200" required autocomplete="new-password">`)}
+      <button class="btn" type="submit">${a.hasPassword ? "Change password" : "Set password"}</button></div></form>
+      <div class="danger-zone"><h3>Delete this account</h3><p class="small soft">Deletes the account, its tokens, connections and log for good. Connectors stop working at once.</p>
+      <form method="post" action="/account/delete"><div class="fields">${field("Type your email to confirm", `<input name="confirm" required autocomplete="off">`)}<button class="btn danger" type="submit">Delete account</button></div></form></div></div></section>`;
+
+  return page(
+    APP,
+    `${mast}<main class="wrap work">${alert("ok", v.notice)}${alert("error", v.error)}${stepsBox}${websiteSection}${tokensSection}${connectionsSection(list)}${logSection}${accountSection}
+      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow and DataForSEO for your site, in Claude.</p></main>`,
+  );
+}
