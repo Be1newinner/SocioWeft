@@ -120,8 +120,11 @@ describe("queued jobs", () => {
   it("let one tick run at a time", async () => {
     const store = newStore();
     const d = { store, config: config(), mailer: null, queue: null };
-    expect(await runJob({ job: "tick" }, d)).toMatchObject({ job: "tick", publish: { published: 0 }, automation: { ran: 0 } });
-    expect(await runJob({ job: "tick" }, d)).toMatchObject({ skipped: expect.any(String) });
+    const [first, second] = await Promise.all([runJob({ job: "tick" }, d), runJob({ job: "tick" }, d)]);
+    expect([first, second].filter((r) => r.skipped)).toHaveLength(1);
+    expect([first, second].find((r) => !r.skipped)).toMatchObject({ job: "tick", publish: { published: 0 }, automation: { ran: 0 } });
+    // The lock is freed afterwards, so the next tick runs.
+    expect(await runJob({ job: "tick" }, d)).toMatchObject({ publish: { published: 0 } });
   });
 });
 

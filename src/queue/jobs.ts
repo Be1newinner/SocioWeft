@@ -55,11 +55,16 @@ export async function runJob(msg: JobMessage, d: JobRunDeps): Promise<JobOutcome
   const now = d.now?.() ?? new Date();
   switch (msg.job) {
     case "tick": {
-      // One lock per minute window: an overlapping tick (a slow run, a retry) does nothing.
-      if (!(await d.store.underLimit("job:tick", 1, 60))) return { job: "tick", skipped: "A tick is already running." };
-      const publish = await publish_(d);
-      const automation = await automation_(d);
-      return { job: "tick", publish, automation };
+      // One tick at a time: an overlapping one (a slow run, a retry) does nothing.
+      const lock = await d.store.takeLock("job:tick", 60);
+      if (!lock) return { job: "tick", skipped: "A tick is already running." };
+      try {
+        const publish = await publish_(d);
+        const automation = await automation_(d);
+        return { job: "tick", publish, automation };
+      } finally {
+        await d.store.releaseLock("job:tick", lock);
+      }
     }
     case "publish":
       return { job: "publish", ...(await publish_(d)) };
