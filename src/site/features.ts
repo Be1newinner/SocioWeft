@@ -3,9 +3,8 @@
  * llms.txt). One list, so every page says the same thing.
  *
  * `live: false` marks features still in review; they show a "Coming soon"
- * label. Set `live: true` when the feature ships. Today these are the ones in
- * PR #4 (link-in-bio, and the rank tracker, Google Business Profile, PDF
- * reports and workspaces being added to it).
+ * label. Set `live: true` when the feature ships. Every feature listed today
+ * has shipped.
  */
 
 export type AreaId = "instagram" | "search" | "reports" | "assistant" | "teams";
