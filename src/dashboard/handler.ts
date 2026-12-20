@@ -363,7 +363,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       const kind: Kind = cookies[KIND_COOKIE] === "agency" ? "agency" : "individual";
       if (a) await new WorkspaceStore(store).setProfile(a.id, { kind, agencyName: null });
     } else if (!a.verified) {
-      await store.markVerified(a.id); // Google confirmed the address
+      // Google confirmed the address. A password set by an unconfirmed sign-up may be someone else's, so it goes.
+      await store.verifyByProvider(a.id);
       a = await store.account(a.id);
     }
     if (!a) return redirect(res, "/login?e=google");
@@ -636,6 +637,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const password = f.password ?? "";
     if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return home({ error: `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` }, 400);
     if (password !== (f.confirm ?? "")) return home({ error: "The two passwords don't match." }, 400);
+    // A stolen session alone must not be enough to take the account over: changing a password needs the current one.
+    if (me.hasPassword) {
+      if (!(await store.underLimit(`password:${me.id}`, 10, 900))) return home({ error: ERRORS.limit }, 429);
+      if (!(await checkPassword((f.current ?? "").slice(0, MAX_PASSWORD), await store.passwordHash(me.id)))) return home({ error: "Your current password is wrong." }, 400);
+    }
     await store.setPassword(me.id, await hashPassword(password));
     const fresh = (await store.account(me.id))!;
     return redirect(res, done("password"), { "set-cookie": cookie(config, SESSION_COOKIE, makeSession(config.sessionSecret!, fresh.id, fresh.sessionVersion), SESSION_HOURS * 3600) });

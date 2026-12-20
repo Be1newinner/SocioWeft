@@ -259,6 +259,18 @@ export class ExternalStore {
     await this.q(`UPDATE mcpx_accounts SET verified = true WHERE id = $1`, [id]);
   }
 
+  /**
+   * Google proved the address of an account that was never confirmed. Whoever
+   * signed up with a password before may not own the address (pre-account
+   * hijacking), so that password is dropped and every session ends.
+   */
+  async verifyByProvider(id: string): Promise<void> {
+    const [r] = await this.q<{ password_hash: string | null; verified: boolean }>(`SELECT password_hash, verified FROM mcpx_accounts WHERE id = $1`, [id]);
+    if (!r || r.verified) return;
+    await this.q(`UPDATE mcpx_accounts SET verified = true, password_hash = NULL, session_version = session_version + 1 WHERE id = $1`, [id]);
+    if (r.password_hash) await this.log(id, { who: "account", tool: null, resource: "account", target: "password", outcome: "applied", params: { cleared: "unconfirmed sign-up password dropped after Google sign-in" } });
+  }
+
   /** Saves a new password hash and signs out every session. */
   async setPassword(id: string, passwordHash: string): Promise<void> {
     await this.q(`UPDATE mcpx_accounts SET password_hash = $2, session_version = session_version + 1 WHERE id = $1`, [id, passwordHash]);
@@ -597,8 +609,12 @@ export class ExternalStore {
   // ---------- Rate limits (Redis: counters that expire by themselves) ----------
   /** Counts one attempt; true while under `max` attempts in `windowSeconds`. */
   async underLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
-    const n = await this.redis.cmd<number>(["INCR", RK.limit(key)]);
-    if (n === 1) await this.redis.cmd(["EXPIRE", RK.limit(key), windowSeconds]);
+    const k = RK.limit(key);
+    const n = await this.redis.cmd<number>(["INCR", k]);
+    // INCR and EXPIRE are two calls: if the EXPIRE after the first INCR was lost
+    // (a crash or a Redis error), the counter would never expire and lock the key
+    // out for good. Over the limit, make sure it has a lifetime.
+    if (n === 1 || (n > max && (await this.redis.cmd<number>(["TTL", k])) === -1)) await this.redis.cmd(["EXPIRE", k, windowSeconds]);
     return n <= max;
   }
 }

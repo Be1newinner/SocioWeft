@@ -648,6 +648,7 @@ export function homePage(v: HomeView): string {
 
   const accountSection = `<section class="panel" id="account"><header><h2>Your account</h2><p>${a.hasPassword ? "Change your password. Every other session is signed out." : "You sign in with Google. Set a password to sign in with email too."} At least 12 characters.</p></header>
       <div class="body"><form method="post" action="/password"><input type="hidden" name="email" value="${esc(a.email)}" autocomplete="username"><div class="fields">
+      ${a.hasPassword ? field("Current password", `<input name="current" type="password" maxlength="200" required autocomplete="current-password">`) : ""}
       ${field("New password", `<input name="password" type="password" minlength="12" maxlength="200" required autocomplete="new-password">`)}
       ${field("Repeat it", `<input name="confirm" type="password" minlength="12" maxlength="200" required autocomplete="new-password">`)}
       <button class="btn" type="submit">${a.hasPassword ? "Change password" : "Set password"}</button></div></form>

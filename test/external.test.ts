@@ -513,7 +513,7 @@ describe("web app", () => {
 
   it("changes the password (other sessions end) and deletes the account", async () => {
     const { a, cookie } = await signedIn();
-    const res = await post("/password", { password: "my new long password", confirm: "my new long password" }, cookie);
+    const res = await post("/password", { current: "a long enough password", password: "my new long password", confirm: "my new long password" }, cookie);
     expect(res.headers.get("location")).toBe("/settings?n=password");
     expect((await get("/", cookie)).headers.get("location")).toBe("/login");
     const fresh = sessionFrom(res);
