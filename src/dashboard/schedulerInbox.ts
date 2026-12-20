@@ -4,7 +4,7 @@ import type { FetchLike } from "../gate.js";
 import { ScheduleInboxStore, LEAD_STATUSES, MAX_SAVED_REPLIES, type LeadStatus } from "../automation/scheduleInboxStore.js";
 import { checkPost, publishPostNow, validTimeZone, type PublishDeps } from "../automation/publisher.js";
 import { GraphClient } from "../instagram/graph.js";
-import { keyBelongsTo, openMediaStorage, PRIVATE_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
+import { DAILY_UPLOAD_BYTES, keyBelongsTo, openMediaStorage, PRIVATE_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
 import { qstashConfigured } from "../queue/qstash.js";
 import {
   fillTemplate,
@@ -144,6 +144,11 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
     const t = await storage.ticket(account.id, { name: val("name", 200), type: val("type", 100), size: Number(val("size", 20)) });
     if ("error" in t) {
       sendJson(400, t);
+      return true;
+    }
+    // Storage costs money: a daily byte budget per workspace, on top of the hourly count.
+    if (!(await store.underBudget(`media:upload:bytes:${account.id}`, Number(val("size", 20)), DAILY_UPLOAD_BYTES.media, 86_400))) {
+      sendJson(429, { error: "This workspace has uploaded a lot of media today. Try again tomorrow." });
       return true;
     }
     await store.log(account.id, { who, tool: null, resource: "instagram", target: "media upload", outcome: "applied", params: { key: t.key, bytes: Number(val("size", 20)) } });

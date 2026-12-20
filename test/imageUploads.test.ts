@@ -7,7 +7,7 @@ import { handleDashboard, setMediaForTests, type Form } from "../src/dashboard/h
 import type { DashboardConfig } from "../src/external/config.js";
 import { MemoryRedis } from "../src/external/redis.js";
 import { ExternalStore, Sealer, type Db } from "../src/external/store.js";
-import { MediaStorage, readMediaStorage, validPublicKey } from "../src/media/storage.js";
+import { looksLike, MediaStorage, purgeAccountMedia, readMediaStorage, validPublicKey } from "../src/media/storage.js";
 
 const KEY = "a".repeat(64);
 const SECRET = "s".repeat(40);
@@ -57,8 +57,15 @@ describe("image uploads in the dashboard", () => {
       }
       const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: null, meta: null, secureCookies: false, ownerEmails: owners };
       // The bucket, faked: answers signed GETs for public images.
-      const fetchImpl = async (url: string) => {
-        bucket.push(url);
+      const fetchImpl = async (url: string, init?: RequestInit) => {
+        bucket.push(`${init?.method ?? "GET"} ${url}`);
+        if (init?.method === "DELETE") return new Response(null, { status: 204 });
+        if (url.includes("list-type=2")) {
+          const prefix = new URL(url).searchParams.get("prefix")!;
+          return new Response(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${prefix}202612/${ID}.jpg</Key></Contents></ListBucketResult>`);
+        }
+        // An "image" whose bytes are really markup.
+        if (url.includes("000000000bad")) return new Response('<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>', { status: 200 });
         return url.includes("/public/") ? new Response(new Uint8Array([0xff, 0xd8, 0xff]), { status: 200, headers: { "content-type": "text/html" } }) : new Response("no", { status: 404 });
       };
       await handleDashboard(req, res, form, { store, config, mailer: null, fetch: fetchImpl as never });
@@ -104,9 +111,36 @@ describe("image uploads in the dashboard", () => {
     expect(r.headers.get("content-type")).toBe("image/jpeg");
     expect(r.headers.get("cache-control")).toContain("immutable");
     expect(r.headers.get("content-security-policy")).toContain("sandbox");
-    expect(bucket.at(-1)).toMatch(/^https:\/\/br-snowy-hill\.storage\..+X-Amz-Signature=/);
+    expect(bucket.at(-1)).toMatch(/^GET https:\/\/br-snowy-hill\.storage\..+X-Amz-Signature=/);
     expect((await fetch(`${origin}/media/accounts/acct1/202612/${ID}.jpg`)).status).toBe(404);
     expect((await fetch(`${origin}/media/public/accounts/acct1/bio-avatar/202612/${ID}.html`)).status).toBe(404);
+  });
+
+  it("won't serve an upload whose bytes aren't the image its name says (markup labelled as a JPEG)", async () => {
+    expect((await fetch(`${origin}/media/public/accounts/acct1/bio-avatar/202612/00000000-0000-0000-0000-000000000bad.jpg`)).status).toBe(404);
+  });
+
+  it("caps the bytes a workspace may upload in a day", async () => {
+    const { cookie } = await signedIn();
+    const four = String(4 * 1024 * 1024);
+    const two = String(2 * 1024 * 1024);
+    for (let i = 0; i < 49; i++) expect((await post("/uploads/image", { kind: "gbp-photo", name: "p.jpg", type: "image/jpeg", size: four }, cookie)).status, `upload ${i}`).toBe(200);
+    expect((await post("/uploads/image", { kind: "bio-avatar", name: "a.jpg", type: "image/jpeg", size: two }, cookie)).status).toBe(200); // 198 MB
+    const over = await post("/uploads/image", { kind: "gbp-photo", name: "p.jpg", type: "image/jpeg", size: four }, cookie); // would be 202 MB
+    expect(over.status).toBe(429);
+    // The refused one didn't count: 2 MB more still fits, exactly at 200 MB.
+    expect((await post("/uploads/image", { kind: "bio-avatar", name: "a.jpg", type: "image/jpeg", size: two }, cookie)).status).toBe(200);
+  });
+
+  it("deletes an account's uploaded files when the account is deleted", async () => {
+    const { a, cookie } = await signedIn();
+    bucket.length = 0;
+    const r = await post("/account/delete", { confirm: "ana@acme.io" }, cookie);
+    expect(r.headers.get("location")).toBe("/login?n=deleted");
+    const deletes = bucket.filter((x) => x.startsWith("DELETE "));
+    expect(deletes).toHaveLength(2);
+    expect(deletes.every((x) => x.includes(`/accounts/${a.id}/`))).toBe(true);
+    expect(deletes.some((x) => x.includes(`/public/accounts/${a.id}/`))).toBe(true);
   });
 
   it("serves the upload script, and pages with a button allow it and the bucket", async () => {
@@ -126,5 +160,45 @@ describe("image uploads in the dashboard", () => {
       for (const k of Object.keys(ENV)) if (!(k in saved)) delete process.env[k];
       Object.assign(process.env, saved);
     }
+  });
+});
+
+describe("deleting an account's files", () => {
+  it("lists page by page and deletes only that account's keys", async () => {
+    const calls: string[] = [];
+    let page = 0;
+    const fake = (async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${decodeURIComponent(url.split("?")[0])}`);
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      const u = new URL(url);
+      const prefix = u.searchParams.get("prefix")!;
+      if (prefix.startsWith("public/")) return new Response("<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>");
+      page++;
+      // A key outside the prefix (as a broken listing might return) is never deleted.
+      return page === 1
+        ? new Response(`<ListBucketResult><IsTruncated>true</IsTruncated><NextContinuationToken>t2</NextContinuationToken><Contents><Key>${prefix}202612/a.jpg</Key></Contents><Contents><Key>accounts/someone-else/202612/b.jpg</Key></Contents></ListBucketResult>`)
+        : new Response(`<ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>${prefix}202612/c.mp4</Key></Contents></ListBucketResult>`);
+    }) as typeof fetch;
+    expect(await storage().deleteAccountFiles("acct1", fake)).toEqual({ deleted: 2, left: false });
+    const deleted = calls.filter((c) => c.startsWith("DELETE"));
+    expect(deleted).toEqual([
+      "DELETE https://br-snowy-hill.storage.c-10.us-east-2.aws.neon.tech/socioweft-media/accounts/acct1/202612/a.jpg",
+      "DELETE https://br-snowy-hill.storage.c-10.us-east-2.aws.neon.tech/socioweft-media/accounts/acct1/202612/c.mp4",
+    ]);
+    expect(await storage().deleteAccountFiles("../other", fake)).toEqual({ deleted: 0, left: false });
+  });
+
+  it("never stops an account deletion when storage fails", async () => {
+    const broken = (async () => new Response("down", { status: 500 })) as typeof fetch;
+    expect(await purgeAccountMedia(["acct1"], storage(), broken)).toBe(0);
+    expect(await purgeAccountMedia(["acct1"], null)).toBe(0);
+  });
+
+  it("recognises real image bytes", () => {
+    expect(looksLike("image/jpeg", new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe(true);
+    expect(looksLike("image/png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))).toBe(true);
+    expect(looksLike("image/webp", new TextEncoder().encode("RIFF\u0000\u0000\u0000\u0000WEBPVP8 "))).toBe(true);
+    expect(looksLike("image/jpeg", new TextEncoder().encode("<html><script>"))).toBe(false);
+    expect(looksLike("image/svg+xml", new TextEncoder().encode("<svg/>"))).toBe(false);
   });
 });

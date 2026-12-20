@@ -87,6 +87,11 @@ export class MemoryRedis implements Redis {
       }
       case "DEL":
         return r([key, ...rest].filter((k) => this.data.delete(k)).length);
+      case "INCRBY": {
+        const n = Number(this.live(key) ?? 0) + Number(rest[0]);
+        this.data.set(key, String(n));
+        return r(n);
+      }
       case "INCR": {
         const n = Number(this.live(key) ?? 0) + 1;
         this.data.set(key, String(n));

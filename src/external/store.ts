@@ -634,6 +634,21 @@ export class ExternalStore {
     return (await this.redis.cmd(["SET", RK.once(kind, hash(value)), "1", "NX", "EX", seconds])) === "OK";
   }
 
+  /**
+   * Adds `amount` to a total that lives `windowSeconds` (bytes uploaded today); true while the total
+   * stays within `max`. A refused amount is taken back, so it doesn't count.
+   */
+  async underBudget(key: string, amount: number, max: number, windowSeconds: number): Promise<boolean> {
+    const k = `mcpx:budget:${key}`;
+    const add = Math.max(0, Math.floor(Number.isFinite(amount) ? amount : 0));
+    const n = Number(await this.redis.cmd<number>(["INCRBY", k, add]));
+    // EXPIRE whenever the counter has no lifetime yet, so a lost EXPIRE can't make it permanent.
+    if (n === add || Number(await this.redis.cmd<number>(["TTL", k])) === -1) await this.redis.cmd(["EXPIRE", k, windowSeconds]);
+    if (n <= max) return true;
+    await this.redis.cmd(["INCRBY", k, -add]);
+    return false;
+  }
+
   // ---------- Rate limits (Upstash Ratelimit; see ratelimit.ts) ----------
   /** Counts one attempt; true while under `max` attempts in `windowSeconds`. */
   async underLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
