@@ -11,7 +11,7 @@ import { GraphClient } from "../instagram/graph.js";
 import { alert, appShell, APP, esc, field } from "./pages.js";
 
 /**
- * Reports > Post conversions: which Instagram posts, DM automations and bio
+ * Insights > Post conversions: which Instagram posts, DM automations and bio
  * links led to visits, key events and revenue in the account's GA4 (read
  * only), and a form that makes tracked links. Plain HTML, no scripts.
  */
@@ -58,7 +58,7 @@ function shell(c: ConversionsCtx, main: string): string {
   return appShell({ account: c.account, active: "reports-conversions", title: `Post conversions · ${APP}`, main: `${STYLE}${main}` });
 }
 
-const head = `<div class="pagehead"><div><p class="small soft" style="margin:0 0 4px">Reports</p><h1>Post conversions</h1><p>Which Instagram posts, DM automations and bio links brought visits, key events and sales to your site, from your GA4 property (read only).</p></div></div>`;
+const head = `<div class="pagehead"><div><p class="small soft" style="margin:0 0 4px">Insights</p><h1>Post conversions</h1><p>Which Instagram posts, DM automations and bio links brought visits, key events and sales to your site, from your GA4 property (read only).</p></div></div>`;
 
 function filters(days: number, keyEvent: string, scope: Scope): string {
   const opt = (v: string, label: string, sel: boolean) => `<option value="${v}"${sel ? " selected" : ""}>${label}</option>`;
