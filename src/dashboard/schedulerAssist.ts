@@ -29,14 +29,14 @@ export interface AssistView {
   place?: "times" | "caption";
 }
 
-export interface SchedulerValues {
+export type SchedulerValues = {
   kind: string;
   media: string;
   caption: string;
   when: string;
   timeZone: string;
   shareToFeed: boolean;
-}
+};
 
 /** Best-time analyses per account per hour (each reads Instagram once). */
 export const TIMES_PER_HOUR = 30;
