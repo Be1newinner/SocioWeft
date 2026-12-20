@@ -51,6 +51,17 @@ export const SCHEMA = [
     error       TEXT
   )`,
   `CREATE INDEX IF NOT EXISTS mcpx_activity_log_account_idx ON mcpx_activity_log (account_id, id)`,
+  // Weekly report emails and SEO alerts: each account's settings (JSON) and what the last checks saw.
+  `CREATE TABLE IF NOT EXISTS mcpx_reports (
+    account_id         TEXT PRIMARY KEY REFERENCES mcpx_accounts(id) ON DELETE CASCADE,
+    settings           TEXT NOT NULL,
+    state              TEXT NOT NULL,
+    weekly_enabled     BOOLEAN NOT NULL DEFAULT false,
+    alerts_enabled     BOOLEAN NOT NULL DEFAULT false,
+    report_sent_at     TIMESTAMPTZ,
+    alerts_checked_at  TIMESTAMPTZ,
+    updated_at         TIMESTAMPTZ NOT NULL
+  )`,
   // OAuth clients that registered themselves (RFC 7591), e.g. Claude. Only a hash of a client secret is kept.
   `CREATE TABLE IF NOT EXISTS mcpx_oauth_clients (
     id             TEXT PRIMARY KEY,

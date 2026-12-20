@@ -29,6 +29,8 @@ export interface DashboardConfig {
   legalName?: string;
   /** The operator's registered address on those pages (LEGAL_ADDRESS), shown when set. */
   legalAddress?: string | null;
+  /** Emails allowed into the owner's admin panel at /admin (OWNER_EMAILS, comma separated). Empty means nobody. */
+  ownerEmails?: string[];
 }
 
 export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): DashboardConfig {
@@ -47,6 +49,10 @@ export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
     contactEmail: env.CONTACT_EMAIL?.trim() || "info@shipsar.com",
     legalName: env.LEGAL_NAME?.trim() || "Shipsar",
     legalAddress: env.LEGAL_ADDRESS?.trim() || null,
+    ownerEmails: (env.OWNER_EMAILS ?? "")
+      .split(",")
+      .map((e) => e.trim().toLowerCase())
+      .filter((e) => e.includes("@")),
   };
 }
 

@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Redis } from "./redis.js";
+import { normalizeSettings, type ReportSettings, type ReportState } from "../reports/settings.js";
 import { SCHEMA } from "./schema.js";
 
 /**
@@ -79,6 +80,14 @@ export interface LogEntry {
   outcome: Outcome;
   params?: Record<string, unknown> | null;
   error?: string | null;
+}
+
+/** An account's weekly report and SEO alert settings, check memory and last runs. */
+export interface ReportRow {
+  settings: ReportSettings;
+  state: ReportState;
+  reportSentAt: string | null;
+  alertsCheckedAt: string | null;
 }
 
 export interface TokenRow {
@@ -498,6 +507,70 @@ export class ExternalStore {
 
   async removeConnection(accountId: string, service: Service): Promise<void> {
     await this.q(`DELETE FROM mcpx_connections WHERE account_id = $1 AND service = $2`, [accountId, service]);
+  }
+
+  // ---------- Weekly reports and SEO alerts ----------
+  /** The account's report settings and check memory (defaults when it never saved any). */
+  async reports(accountId: string): Promise<ReportRow> {
+    const [r] = await this.q<{ settings: string; state: string; report_sent_at: unknown; alerts_checked_at: unknown }>(
+      `SELECT settings, state, report_sent_at, alerts_checked_at FROM mcpx_reports WHERE account_id = $1`,
+      [accountId],
+    );
+    const parse = (v: string | undefined) => {
+      try {
+        return v ? JSON.parse(v) : {};
+      } catch {
+        return {};
+      }
+    };
+    return {
+      settings: normalizeSettings(parse(r?.settings)),
+      state: parse(r?.state) as ReportState,
+      reportSentAt: iso(r?.report_sent_at),
+      alertsCheckedAt: iso(r?.alerts_checked_at),
+    };
+  }
+
+  async saveReportSettings(accountId: string, settings: ReportSettings, by: string): Promise<void> {
+    const s = normalizeSettings(settings);
+    await this.q(
+      `INSERT INTO mcpx_reports (account_id, settings, state, weekly_enabled, alerts_enabled, updated_at) VALUES ($1, $2, '{}', $3, $4, $5)
+       ON CONFLICT (account_id) DO UPDATE SET settings = EXCLUDED.settings, weekly_enabled = EXCLUDED.weekly_enabled, alerts_enabled = EXCLUDED.alerts_enabled, updated_at = EXCLUDED.updated_at`,
+      [accountId, JSON.stringify(s), s.weekly.enabled, s.alerts.enabled, this.at()],
+    );
+    await this.log(accountId, {
+      who: by,
+      tool: null,
+      resource: "settings",
+      target: "reports",
+      outcome: "applied",
+      params: { weekly: s.weekly.enabled, alerts: s.alerts.enabled },
+    });
+  }
+
+  /** Stamps a weekly report as done (sent or failed), so the job moves on to the next account. */
+  async markReportSent(accountId: string): Promise<void> {
+    await this.q(`UPDATE mcpx_reports SET report_sent_at = $2 WHERE account_id = $1`, [accountId, this.at()]);
+  }
+
+  /** Saves what the alert checks saw and stamps them as done. */
+  async saveAlertState(accountId: string, state: ReportState): Promise<void> {
+    await this.q(`UPDATE mcpx_reports SET state = $2, alerts_checked_at = $3 WHERE account_id = $1`, [accountId, JSON.stringify(state), this.at()]);
+  }
+
+  /** Verified accounts with weekly reports (or alerts) on whose last run was before `before`, oldest first. */
+  async dueReports(kind: "weekly" | "alerts", before: Date, limit: number): Promise<string[]> {
+    const [flag, stamp] = kind === "weekly" ? ["weekly_enabled", "report_sent_at"] : ["alerts_enabled", "alerts_checked_at"];
+    const rows = await this.q<{ account_id: string; at: unknown }>(
+      `SELECT r.account_id, r.${stamp} AS at FROM mcpx_reports r JOIN mcpx_accounts a ON a.id = r.account_id
+       WHERE a.verified = true AND r.${flag} = true AND (r.${stamp} IS NULL OR r.${stamp} < $1)`,
+      [before.toISOString()],
+    );
+    const t = (v: unknown) => (v ? Date.parse(iso(v)!) : 0);
+    return rows
+      .sort((x, y) => t(x.at) - t(y.at) || x.account_id.localeCompare(y.account_id))
+      .slice(0, Math.max(0, Math.floor(limit)))
+      .map((r) => r.account_id);
   }
 
   // ---------- Activity log ----------

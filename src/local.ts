@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
 import { handleAutomationCron, handleMetaWebhook, readAutomationConfig } from "./automation/webhook.js";
+import { handleCompetitorCron } from "./competitors/cron.js";
+import { handleAiVisibilityCron } from "./aivis/cron.js";
 import { handleDashboard, type Form } from "./dashboard/handler.js";
 import { handleDailyCron } from "./dailyCron.js";
 import { deps, handleMcp } from "./handler.js";
@@ -28,6 +30,8 @@ createServer(async (req, res) => {
   if (raw === null) return void res.writeHead(413).end();
 
   if (path === "/api/cron/daily") return handleDailyCron(req, res);
+  if (path === "/api/cron/competitors") return handleCompetitorCron(req, res, deps());
+  if (path === "/api/cron/ai-visibility") return handleAiVisibilityCron(req, res, deps());
   if (path === "/api/meta-webhook" || path === "/api/automation-cron") {
     const d = deps();
     const d2 = { store: d.store, config: d.config, automation: readAutomationConfig() };

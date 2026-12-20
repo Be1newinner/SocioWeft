@@ -19,6 +19,8 @@ import {
   type PageAccess,
 } from "../instagram/inbox.js";
 import { inboxPage, notConnectedPage, schedulerPage, type InboxView } from "./schedulerInboxPages.js";
+import { carriedAssist, runAssist, type AssistView } from "./schedulerAssist.js";
+import { serverDrafter, type Drafter } from "../automation/captionAssist.js";
 
 /**
  * Routes of the Automation section's Instagram post scheduler and inbox
@@ -41,6 +43,8 @@ export interface SchedulerInboxContext {
   automation?: ScheduleInboxStore;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
+  /** Caption drafting; tests pass their own. Default: Claude when ANTHROPIC_API_KEY is set, else off. */
+  drafter?: Drafter | null;
 }
 
 const NOTICES: Record<string, string> = {
@@ -110,7 +114,8 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
   const base = "/automation/instagram/scheduler";
   const publishDeps: PublishDeps = { automation, store, meta: config.meta, client: () => user, now };
 
-  const view = async (extra: { error?: string; values?: Record<string, unknown>; editingId?: string }, status = 200) => {
+  const drafter = ctx.drafter !== undefined ? ctx.drafter : serverDrafter();
+  const view = async (extra: { error?: string; values?: Record<string, unknown>; editingId?: string; assist?: AssistView }, status = 200) => {
     const tzParam = query.get("tz") ?? (typeof extra.values?.timeZone === "string" ? extra.values.timeZone : null);
     const tz = tzParam && validTimeZone(tzParam) ? tzParam : "Asia/Kolkata";
     const monthParam = query.get("m") ?? f.m ?? "";
@@ -141,6 +146,8 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
         values: extra.values as never,
         day: day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null,
         cronReady: Boolean(process.env.CRON_SECRET?.trim()),
+        // Helper results ride along in the form, so a failed save keeps them.
+        assist: extra.assist ?? (method === "POST" ? carriedAssist(f, Boolean(drafter)) : { on: Boolean(drafter) }),
         notice: NOTICES[query.get("n") ?? ""],
         error: extra.error ?? (query.get("e") === "failed" ? "Instagram didn't publish the post. The reason is under Waiting and failed; fix it and press Retry now." : undefined),
         now: now(),
@@ -174,6 +181,13 @@ async function scheduler(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, 
     }
     ctx.go(`${base}?n=${id ? "changed" : "scheduled"}&m=${checked.post.publishAt.slice(0, 7)}`);
     return true;
+  }
+
+  // Best times and caption drafts: the form comes back as it was, with the result. Nothing is saved.
+  if (route === "automation/instagram/scheduler/assist" && method === "POST") {
+    const values = { kind: val("kind", 20), media: val("media", 25_000), caption: (f.caption ?? "").slice(0, 2400), when: val("when", 20), timeZone: val("tz", 60), shareToFeed: f.share_to_feed === "1" };
+    const r = await runAssist({ action: val("assist", 40), form: f, values, account, igUserId: ig.igUserId, username: ig.username, user, store, drafter, who });
+    return view({ values: r.values, assist: r.assist, editingId: val("id", 40) || undefined }, r.status);
   }
 
   if (route === "automation/instagram/scheduler/cancel" && method === "POST") {

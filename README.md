@@ -4,14 +4,14 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 100 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
-at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
-the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
+uses 107 tools from Claude on its own data. Visitors who aren't signed in see the public site (see
+[Public site and admin panel](#public-site-and-admin-panel)), and the owner
+manages it from an admin panel at `/admin`. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
 instructions URL for Meta's app settings) and `/contact`, a form that emails
 the developer (`src/dashboard/legal.ts`).
 
-It is completely separate from the admin panel: its own Vercel project, its
+It is completely separate from Shipsar's main admin panel (admin.shipsar.com; not the `/admin` above): its own Vercel project, its
 own Postgres database (not the admin panel's `crm_public`), its own Upstash
 Redis for short-lived things, its own accounts and tokens. The **admin MCP** (Shipsar's
 own blog posts, services, area pages, FAQs, projects, purge cache) runs inside
@@ -158,8 +158,9 @@ MCP.
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
-   | `CRON_SECRET` | Optional: protects `/api/automation-cron`, which sends follow-ups and queued DMs |
+   | `CRON_SECRET` | Protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/competitors` (daily competitor snapshots) and `/api/cron/reports` (weekly reports and SEO alerts; required for those, at least 16 characters). Vercel Cron sends it as `Authorization: Bearer` by itself |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
+   | `ANTHROPIC_API_KEY` | Optional: an Anthropic API key (Claude Console, API keys); turns on the scheduler's caption helper. Without it the helper is hidden |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
 
@@ -207,6 +208,32 @@ Two pages for each account's connected Instagram, under Automation:
   what's unread since it was last opened (comments since the last visit are
   marked new).
 
+**Best times and caption helper.** Inside the scheduler form:
+
+- **Suggest best times** reads the account's last 50 posts and reels with
+  their reach and interactions (or likes and comments, without the insights
+  permission), scores each against the account's typical post, and groups
+  them into 3-hour blocks per weekday on the clock of the form's time zone.
+  A block with few posts is pulled toward the average, so one lucky post
+  doesn't win. It shows the top three blocks (each with a button that puts
+  the next such time in the form), a weekday-by-time heat map, and the best
+  day and time of day. It needs at least 8 posts and no extra setup
+  (`src/automation/bestTimes.ts`, `src/automation/postStats.ts`).
+- **Caption helper** (only when the server has `ANTHROPIC_API_KEY`): from a
+  short description of the post and a tone, Claude (`claude-opus-5-5`)
+  drafts three captions with 5 to 15 hashtags each, in the voice of the
+  account's eight best-performing past captions, or improves the caption
+  already typed. "Use this caption" puts a draft in the caption box to edit.
+  Limited to 20 drafts an hour and 60 a day per account; each draft is
+  billed to the key's Anthropic account (`src/automation/captionAssist.ts`).
+  The request has server-side fallbacks on, so if Claude declines a brief
+  for safety reasons the API retries it on another model.
+
+Both are buttons in the form that send it back to the server
+(`/automation/instagram/scheduler/assist`) and return the page with the form
+as it was plus the result; neither saves or posts anything. A post still goes
+out only when Schedule or Publish now is pressed.
+
 **Media links.** Instagram downloads each photo or video itself, so the
 scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary)
 rather than uploads: the pages run no scripts, and a Vercel function takes at
@@ -232,6 +259,50 @@ and comments themselves stay at Instagram and are read live when the inbox
 opens, so the inbox needs no webhook; `/api/meta-webhook` stays the only one,
 for the auto-reply rules. Messages go out through the
 Facebook Page linked to the Instagram account, with that Page's token.
+
+## AI visibility (Insights > AI visibility)
+
+Tracks whether AI answers name the account's brand when buyers ask its
+prompts, every day or less often, through the account's own DataForSEO.
+
+- **Prompts:** up to 50 per account, the way a buyer would ask ("best SEO
+  agency in Delhi"), added on the page or with the `ai_visibility_prompts` tool.
+- **Engines:** ChatGPT and Gemini (DataForSEO's LLM Scraper, the answer a
+  person sees in the app, with its sources) and Google AI Overviews (Google's
+  results page with `load_async_ai_overview`). The LLM Scraper takes only
+  ChatGPT and Gemini, and Perplexity is only in DataForSEO's live, token-priced
+  LLM Responses API, so it isn't offered.
+- **What's saved per answer:** whether the brand is named and its place among
+  the brands named (brand plus up to 10 competitors), whether its site is
+  cited and at which source, the same for each competitor, the cited sites and
+  a short excerpt. The page shows mention rate, average place and cited rate
+  over 7, 30 or 90 days against the period before, a chart by day, a table by
+  engine, competitors side by side, the most cited sites and each prompt's
+  latest answer; `ai_visibility` gives Claude the same.
+- **Cost:** every check queues each prompt on each engine in DataForSEO's
+  standard queue: about $0.0012 a prompt per engine (Google's AI Overview:
+  $0.0006 plus $0.0006, refunded when no AI Overview loads; list prices read
+  December 2026). The page shows the cost of one check and of a month before
+  tracking can be turned on, and turning on only works at the cost shown. The
+  account picks the engines, how often (every day, 2 or 3 days, or weekly)
+  and an optional monthly cap; accounts without DataForSEO or a website are
+  skipped. Each check's real charge is saved and the month's spend is shown.
+
+**Daily job.** `api/cron/ai-visibility.ts`, a Vercel cron at 01:15 UTC
+(`vercel.json`; the free plan allows daily crons), needs `CRON_SECRET` (16+
+characters). Each run first fetches the answers queued earlier (free) and then
+queues the checks that are due. DataForSEO takes up to 45 minutes to answer, so
+a check is scored on the next run, or as soon as someone opens the page or
+asks Claude, which fetch finished answers too. Each account is marked as
+checked for the day before anything is queued, so overlapping runs never pay
+twice; calling the job more often is safe and only fetches answers sooner.
+A run where DataForSEO refuses everything (for example an empty balance) is
+tried again the next day.
+
+**Where it's kept.** Postgres tables `mcpx_aivis_settings`,
+`mcpx_aivis_prompts` and `mcpx_aivis_checks` (`src/aivis/store.ts`, also run by
+`pnpm db:migrate`), deleted with the account; checks older than 400 days are
+removed.
 
 ## Tools
 
@@ -453,6 +524,141 @@ The dashboard stays script-free: the builder shows and hides its sections
 with CSS (`:has()`), so the CSP is unchanged except that the builder page
 adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
 thumbnails.
+## Weekly reports and SEO alerts
+
+Each account can switch these on under **Settings > Reports & alerts**. Emails go only to the account's own address, and only free sources are
+read (Search Console, GA4, Instagram insights, URL Inspection, PageSpeed), so
+nothing spends DataForSEO credit.
+
+- **Weekly report:** the last 7 days of Search Console (clicks, impressions,
+  CTR, average position, top queries), GA4 (users, sessions, views, key events)
+  and Instagram (reach, views, engagement, link taps, followers), each against
+  the week before, on the weekday the account picks. Search Console runs about
+  3 days behind, so its week ends 3 days ago. "Email me this week's report now"
+  sends one at once (3 an hour).
+- **SEO alerts**, checked once a day, each emailed once when it changes:
+  - rankings: a query's average position drops by N places week over week
+    (default 3), counting only queries with at least M impressions in both weeks
+    (default 100); a query is alerted again after 7 days at the earliest;
+  - indexing: a watched page's URL Inspection verdict stops being PASS;
+  - PageSpeed: a watched page's mobile performance score falls below a floor
+    (default 50) or by N points since the last check (default 10). Only the first
+    2 watched pages are measured, since each run takes 10 to 40 seconds.
+  Watched pages are up to 5 pages of the account's website (default: its home page).
+
+The job is `api/cron/reports.ts`, run by Vercel Cron once a day at 02:30 UTC
+(08:00 India time; `vercel.json` > `crons`). It uses the same **`CRON_SECRET`** as the
+automation job (16+ characters): Vercel Cron sends it as `Authorization: Bearer …`,
+the job refuses anything else, and it stays off without it. Once a day fits
+Vercel's Hobby plan. It also needs SMTP. It works through due accounts three at a time
+and stops starting new ones 75 seconds before its 300-second limit; accounts it
+doesn't reach go first the next day. Every send, check and failure shows in that
+account's activity log as "Reports & alerts". On a Hobby plan without Fluid
+Compute the limit is 60 seconds: lower `maxDuration` and `CRON_MAX_SECONDS` in
+`src/reports/cron.ts` to match.
+
+## Competitor tracking
+
+Insights > Competitors on the dashboard. Each account follows up to 10 rival
+Instagram **Business or Creator** accounts (personal and private accounts
+can't be read) and sees their followers, follower change over 7 and 30 days,
+posts in 30 days and engagement rate, with charts and their best and latest
+posts. Engagement rate is the average likes plus comments over the latest 12
+posts, as a share of followers; where an account hides likes, only comments
+count and the page says so.
+
+- **Data:** the Graph API's `business_discovery` field, on the account's own
+  connected Instagram (`instagram_basic` is enough). One call per competitor
+  per day; it counts against that Instagram account's hourly Graph limit.
+- **Daily job:** `GET /api/cron/competitors` with
+  `Authorization: Bearer <CRON_SECRET>`. `vercel.json` runs it daily at 00:30
+  UTC (06:00 IST), which Hobby plans allow. Each run works in small batches
+  for up to 45 seconds; each competitor is tried once per UTC day, so if a run
+  stops early, calling it again (more often on Pro, or from an outside
+  scheduler) finishes the rest and does nothing else.
+- **Now:** adding an account takes its first snapshot at once, and Refresh
+  takes a new one (twice an hour at most per competitor).
+- **Tables:** `mcpx_competitors`, `mcpx_competitor_snapshots` (one row per
+  day, about a year kept) and `mcpx_competitor_posts` (the newest 60), in
+  `src/competitors/schema.ts`. They go when the account is deleted.
+- **In Claude:** `ig_competitors`, `ig_competitor_history` and
+  `ig_competitor_track` (adds or removes a tracked account; posts nothing).
+
+## Post conversions (Insights > Post conversions)
+
+Which Instagram posts, DM automations and bio links led to visits, key
+events and revenue in the account's GA4 property (read only, the same
+Google connection). It works from UTM tags, one convention everywhere
+(`src/attribution/utm.ts`):
+
+| Tag | Value |
+|---|---|
+| `utm_source` | `instagram` |
+| `utm_medium` | `dm`, `bio`, `story` or `social` |
+| `utm_campaign` | `post_<media id>` when the link belongs to one post, else `sw_<medium>` |
+| `utm_content` | `rule_<id>` (a DM automation), `link_<id>` (a bio link) or a short label |
+
+Link buttons in DM automations get these tags when the DM is sent; a link
+the user already tagged with any `utm_` parameter stays as it is. A rule
+for exactly one post (or "next post", once bound) credits that post. The
+page also makes tracked links for story stickers and other places.
+
+The report reads GA4 sessions whose source is Instagram (`instagram`,
+`l.instagram.com`, `ig`…), by `sessionSource/Medium/CampaignName/ManualAdContent`
+(or the `firstUser…` versions), with sessions, users, engaged sessions, key
+events (all, or one such as `purchase`), transactions and revenue, then joins
+the posts (caption, link, thumbnail) and reach for the top posts.
+
+| Tool | What it does |
+|---|---|
+| `ig_conversions` | The report: totals (tagged, tagged by hand, untagged), by post, by DM automation or bio link, by medium |
+| `utm_link` | Adds the tags to a link, tied to a post if given; no outside call |
+
+What it can't show: visits from untagged links can't be traced to a post;
+purchases finished later in another browser than Instagram's in-app browser
+usually count as direct; revenue needs GA4 ecommerce purchase events.
+
+## Public site and admin panel
+
+Visitors who aren't signed in get the public site (`src/site/`), server
+rendered with no scripts under the same strict CSP as the app:
+
+- `/` home, `/features`, `/pricing`, `/about`, `/contact`, `/privacy`,
+  `/terms`, `/data-deletion`. Feature copy lives in `src/site/features.ts`;
+  features still in review carry `live: false` and show "Coming soon".
+- `/docs` and `/docs/mcp`: how to add the MCP server to Claude, and every tool
+  with its arguments, read from the tool registry at runtime
+  (`src/site/catalog.ts`), so the list can't drift. Tools are grouped by the
+  service lists in `src/dashboard/landing.ts`; anything not listed there shows
+  under "More tools".
+- `/blog`, `/blog/<slug>`, `/blog/category/<slug>`, `/blog/tag/<slug>` and
+  `/blog/rss.xml`, with Open Graph, article meta and JSON-LD.
+- `/pages/<slug>` for pages written in the admin panel.
+- `/robots.txt`, `/sitemap.xml`, `/llms.txt` and `/llms-full.txt`
+  (https://llmstxt.org; the second lists every MCP tool for AI assistants).
+
+The **admin panel** at `/admin` is for the owner only: an account whose email
+is in `OWNER_EMAILS` and confirmed. Everyone else gets a 404. It uses the
+normal sign-in and the app's same-origin form check, and writes every change to
+an admin log. Sidebar:
+
+- **Overview**: accounts, sign-ups per day, MCP use, posts and unread messages.
+- **Blog posts**: write in Markdown, preview, save drafts, publish now or at a
+  time (India time); scheduled posts go live by themselves when the time comes.
+- **Pages**: replace the text of About, Pricing, Privacy, Terms or Data
+  deletion (the editor starts from the built-in text), or add pages at
+  `/pages/<slug>`. Removing your text brings the built-in text back.
+- **Messages**: contact-form messages (kept 12 months; still emailed to
+  `CONTACT_EMAIL` when SMTP is set).
+- **Users**: every account with what it has connected (never keys or data),
+  and disable / enable. Disabling signs the account out, turns its MCP access
+  off and refuses sign-in; nothing is deleted. Owner accounts can't be disabled.
+- **Settings**: site name, tagline, announcement bar, pricing note, social links.
+- **Admin log**.
+
+Tables: `mcpx_site_posts`, `mcpx_site_pages`, `mcpx_site_messages`,
+`mcpx_site_settings`, `mcpx_site_account_flags` and `mcpx_admin_log`
+(`src/site/store.ts`), created on first use or by `pnpm db:migrate`.
 
 ## Link-in-bio
 
@@ -597,7 +803,7 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 100 tools |
+| `src/tools.ts` | Builds the server with all 107 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
@@ -618,4 +824,9 @@ to the OAuth client.
 | `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
 | `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
 | `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
+| `src/competitors/`, `src/competitorTools.ts`, `api/cron/competitors.ts` | Competitor tracking: Graph reads (`discovery.ts`), tables (`schema.ts`, `store.ts`), daily job (`job.ts`, `cron.ts`), page and SVG charts (`page.ts`, `charts.ts`, `routes.ts`) and the MCP tools |
+| `src/aivis/`, `src/aiVisibilityTools.ts`, `api/cron/ai-visibility.ts` | AI visibility: engines and costs (`engines.ts`), scoring (`score.ts`), tables (`store.ts`), daily job (`job.ts`, `cron.ts`), reports (`report.ts`), page (`page.ts`, `routes.ts`) and its two tools |
+| `api/cron/reports.ts`, `src/reports/` | Weekly report emails and SEO alerts: the daily job (`cron.ts`, `run.ts`), data (`collect.ts`), checks (`alerts.ts`), emails (`email.ts`), settings (`settings.ts`) |
+| `src/dashboard/reports.ts`, `reportsRoutes.ts` | The Reports & alerts settings section and its form routes |
+| `src/automation/postStats.ts`, `bestTimes.ts`, `captionAssist.ts`; `src/dashboard/schedulerAssist.ts`, `schedulerAssistPages.ts` | The scheduler's best posting times and Claude caption helper |
 | `src/local.ts` | Plain Node server for local runs or a VPS |

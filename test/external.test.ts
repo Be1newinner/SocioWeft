@@ -360,6 +360,23 @@ describe("web app", () => {
     expect((await post("/tokens/revoke", { id: row.id }, cookie)).headers.get("location")).toBe("/mcp-access?n=revoked");
   });
 
+  it("saves this account's weekly report and alert settings under Settings", async () => {
+    const { a, cookie } = await signedIn();
+    const other = await signedIn("bob@other.io");
+    await post("/site", { url: "https://www.acme.io" }, cookie);
+    expect(await (await get("/settings", cookie)).text()).toContain("Reports &amp; alerts");
+    const form = { weekly: "1", weekday: "4", alerts: "1", rankings: "1", rank_drop: "5", rank_min_impressions: "200", psi_min: "60", psi_drop: "10", pages: "https://www.acme.io/pricing" };
+    expect((await post("/reports", form, cookie)).headers.get("location")).toBe("/settings?n=reports#reports");
+    const saved = (await store.reports(a.id)).settings;
+    expect(saved).toMatchObject({ weekly: { enabled: true, weekday: 4 }, alerts: { enabled: true, rankings: { dropPositions: 5 }, indexing: { enabled: false }, pages: ["https://www.acme.io/pricing"] } });
+    expect((await store.reports(other.a.id)).settings.weekly.enabled).toBe(false);
+    expect((await post("/reports", { ...form, pages: "https://not-mine.com/" }, cookie)).status).toBe(400);
+    // Nothing connected yet, so the report isn't sent and says why.
+    const tried = await post("/reports/test", {}, cookie);
+    expect(tried.status).toBe(502);
+    expect(await tried.text()).toContain("connect Google or Instagram first");
+  });
+
   it("saves key connections encrypted and never shows them back", async () => {
     const { a, cookie } = await signedIn();
     await post("/connections/dataforseo", { login: "me@acme.io", password: "dfs-secret-1", market: "united_states" }, cookie);
@@ -506,15 +523,15 @@ describe("web app", () => {
     expect(await store.account(a.id)).toBeNull();
   });
 
-  it("shows the public landing page to visitors, with every service and the skills repo", async () => {
+  it("shows the public home page to visitors, and the dashboard to signed-in accounts", async () => {
     const res = await get("/");
     expect(res.status).toBe(200);
     const page = await res.text();
-    for (const s of ["ig_publish", "gsc_search_analytics", "keyword_volume", "github.com/shipsar/claude_skills", "/signup"]) expect(page).toContain(s);
+    for (const s of ["Post scheduler", "Comment-to-DM automation", "/features", "/docs", "/signup"]) expect(page).toContain(s);
     expect(page).not.toContain("noindex");
-    expect(await (await get("/about")).text()).toContain("Claude skills");
+    expect(await (await get("/about")).text()).toContain("Why we built it");
     const { cookie } = await signedIn();
-    expect(await (await get("/about", cookie)).text()).toContain("Open your dashboard");
+    expect(await (await get("/about", cookie)).text()).toContain(">Dashboard</a>");
     expect(await (await get("/", cookie)).text()).toContain("Connections");
   });
 
@@ -539,7 +556,7 @@ describe("web app", () => {
     expect(await (await get("/contact")).text()).toContain('name="message"');
     const sent = await post("/contact", { message: "Can you add YouTube analytics?", email: "Visitor@Example.com", phone: "+91 98765 43210" });
     expect(sent.headers.get("location")).toBe("/contact?n=sent");
-    expect(mail).toEqual([{ to: "info@shipsar.com", subject: "Shipsar MCP contact: visitor@example.com", text: expect.stringContaining("Can you add YouTube analytics?"), replyTo: "visitor@example.com" }]);
+    expect(mail).toEqual([{ to: "info@shipsar.com", subject: "Contact form: visitor@example.com", text: expect.stringContaining("Can you add YouTube analytics?"), replyTo: "visitor@example.com" }]);
     expect(mail[0].text).toContain("+91 98765 43210");
 
     const bad = await post("/contact", { message: "short", email: "nope" });

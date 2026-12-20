@@ -2,6 +2,7 @@ import { MARKET_NAMES } from "../dataforseo/client.js";
 import type { Account, Connections, GrantRow, LogEntry, TokenRow } from "../external/store.js";
 import type { WorkspaceBadge } from "../workspaces/store.js";
 import { LOGO_MARK } from "./brand.js";
+import { reportsSection, type ReportsView } from "./reports.js";
 
 /**
  * Plain server-rendered HTML: no scripts, forms post back to the same origin.
@@ -397,6 +398,8 @@ export interface HomeView {
   /** The server's Meta app is set up, so accounts can connect Instagram. */
   metaReady?: boolean;
   newToken?: { name: string; token: string } | null;
+  /** Weekly report and SEO alert settings (reports.ts). */
+  reports?: ReportsView;
   notice?: string | null;
   error?: string | null;
   /** Which page of the signed-in app (sidebar): dashboard (default), mcp or settings. */
@@ -655,7 +658,7 @@ export function homePage(v: HomeView): string {
     view === "mcp"
       ? `${accessPanel}${tokensSection}`
       : view === "settings"
-        ? `${websiteSection}${connectionsSection(list)}${accountSection}`
+        ? `${websiteSection}${connectionsSection(list)}${v.reports ? reportsSection(v.reports) : ""}${accountSection}`
         : `<div class="mast heroband">${hero}</div>${stepsBox}${logSection}`;
   return appShell({
     account: a,
@@ -666,7 +669,7 @@ export function homePage(v: HomeView): string {
 }
 
 export type HomeTab = "dashboard" | "mcp" | "settings";
-export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
+export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions" | "ai-visibility" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
 
 const NAV_ICON: Record<NavItem, string> = {
   dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
@@ -680,9 +683,11 @@ const NAV_ICON: Record<NavItem, string> = {
   "automation-instagram": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="5" r="1" fill="currentColor"/></svg>`,
   "automation-scheduler": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 7.5h14M6 2v3M12 2v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "automation-inbox": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 10.5l2-7h10l2 7v4.5H2zM2 10.5h4l1 2h4l1-2h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
+  competitors: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 15.5h13M4.5 12.5V9M9 12.5V4.5M13.5 12.5V7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+  "reports-conversions": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 15V9M7.5 15V5M12 15v-4M16 3l-4.5 4.5-2.5-2L3 9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  "ai-visibility": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M9 2.5l1.6 3.9 3.9 1.6-3.9 1.6L9 13.5l-1.6-3.9L3.5 8l3.9-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 12.5l.6 1.4 1.4.6-1.4.6-.6 1.4-.6-1.4-1.4-.6 1.4-.6z" fill="currentColor"/></svg>`,
 };
 
-/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram) and the page. */
 /** The top bar's workspace picker: a plain form, so it works without scripts. Shown once there's more than one workspace. */
 function workspaceSwitcher(w: WorkspaceBadge | undefined): string {
   if (!w || w.all.length < 2) return "";
@@ -691,6 +696,7 @@ function workspaceSwitcher(w: WorkspaceBadge | undefined): string {
     .join("")}</select><button class="btn" type="submit">Switch</button></form>`;
 }
 
+/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, clients, Growth, Automation, Insights) and the page. */
 export function appShell(o: { account: Account; active: NavItem; title: string; main: string }): string {
   // The workspace in use, when the dashboard passed one (src/workspaces): individuals see no agency items.
   const ws = (o.account as Account & { workspace?: WorkspaceBadge }).workspace;
@@ -702,7 +708,8 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
       ${workspaceSwitcher(ws)}<form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
     <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${ws?.kind === "agency" ? item("workspaces", "/agency", "Clients &amp; team") : ws?.onTeam ? item("workspaces", "/agency", "Your clients") : ""}
       <span class="group" id="nav-growth">Growth</span>${item("link-in-bio", "/links", "Link-in-bio", "sub")}${item("ranks", "/ranks", "Rank tracker", "sub")}${item("business", "/business", "Business Profile", "sub")}${item("client-reports", "/reports/client", "Client reports", "sub")}
-      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}</nav>
+      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
+      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}</nav>
     <main class="main"><div class="wrap">${o.main}
       <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
   );

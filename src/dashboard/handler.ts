@@ -29,7 +29,6 @@ import {
   type GoogleFlow,
 } from "./auth.js";
 import { handleAutomation, trackedLink } from "./automation.js";
-import { landingPage } from "./landing.js";
 import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
 import { BioStore } from "../linkbio/store.js";
 import { handleBusiness } from "../gbp/routes.js";
@@ -38,7 +37,14 @@ import { handleClientReports } from "../clientReports/routes.js";
 import { defaultHttp } from "../seo/http.js";
 import { handleWorkspaces, WORKSPACE_COOKIE } from "../workspaces/routes.js";
 import { cleanWorkspaceName, mayPost, WorkspaceStore, type Kind } from "../workspaces/store.js";
-import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
+import { handleCompetitorRoutes } from "../competitors/routes.js";
+import { handleConversions } from "./conversions.js";
+import { handleAiVisibilityRoutes } from "../aivis/routes.js";
+import { handleReportsRoute, reportsView } from "./reportsRoutes.js";
+import { DEFAULT_CONTACT_EMAIL } from "./legal.js";
+import { handleAdmin, isOwner } from "../site/admin/routes.js";
+import { handleSite } from "../site/routes.js";
+import { SiteStore } from "../site/store.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
 
 /** Individual or Agency, picked on the sign-up page, carried through Google sign-in. */
@@ -83,6 +89,8 @@ const NOTICES: Record<string, string> = {
   verified: "Email confirmed. Sign in to start.",
   reset: "Password changed. Sign in with it.",
   deleted: "Your account was deleted.",
+  reports: "Report and alert settings saved.",
+  reportsent: "This week's report is on its way to your inbox.",
 };
 
 /** The sidebar page each notice belongs to, so a saved form returns to its own page. */
@@ -98,13 +106,15 @@ const NOTICE_PAGE: Record<string, string> = {
   instagram: "/settings",
   igsaved: "/settings",
   refreshed: "/settings",
+  reports: "/settings",
+  reportsent: "/settings",
 };
 const done = (n: string) => `${NOTICE_PAGE[n] ?? "/"}?n=${n}`;
 
 /** The sidebar page a route's form lives on, for showing its errors there. */
 export function tabOf(route: string): HomeTab {
   if (/^(tokens|apps|mcp-access)(\/|$)/.test(route)) return "mcp";
-  if (/^(settings|site|connections|connect|password|account)(\/|$)/.test(route)) return "settings";
+  if (/^(settings|site|connections|connect|password|account|reports)(\/|$)/.test(route)) return "settings";
   return "dashboard";
 }
 
@@ -115,6 +125,7 @@ const ERRORS: Record<string, string> = {
   state: "The sign-in expired or came from somewhere else. Try again.",
   unverified: "Confirm your email first: we've sent a new link.",
   link: "That link has expired or was already used.",
+  disabled: "This account has been disabled. Contact us if you think this is a mistake.",
 };
 
 const SECURITY_HEADERS = {
@@ -205,7 +216,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const authOpts = { googleReady, emailReady, setupProblem };
 
   // After signing in, go back to a waiting OAuth approval (only ever /authorize on this app).
-  const startSession = (a: Account) => {
+  const startSession = async (a: Account) => {
+    if (await new SiteStore(store).disabled(a.id)) return redirect(res, "/login?e=disabled");
     let next = "/";
     try {
       const n = decodeURIComponent(cookies[NEXT_COOKIE] ?? "");
@@ -357,40 +369,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "logout" && method === "POST") return endSession("/login");
 
-  // The public landing page: /about always, and / for visitors who aren't signed in.
-  const landing = () => html(res, 200, landingPage({ origin: base, signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])) }));
-  if (route === "about" && method === "GET") return landing();
-
-  // Public pages: privacy, terms, data deletion (Meta's data deletion instructions URL) and the contact form.
-  const legal: LegalOpts = {
-    origin: base,
-    legalName: config.legalName ?? "Shipsar",
-    legalAddress: config.legalAddress,
-    contactEmail: config.contactEmail ?? DEFAULT_CONTACT_EMAIL,
-    signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])),
-  };
-  if (route === "privacy" && method === "GET") return html(res, 200, privacyPage(legal));
-  if (route === "terms" && method === "GET") return html(res, 200, termsPage(legal));
-  if (route === "data-deletion" && method === "GET") return html(res, 200, dataDeletionPage(legal));
-  if (route === "contact" && method === "GET") return html(res, 200, contactPage(legal, { canSend: Boolean(mailer), sent: query.get("n") === "sent" }));
-  if (route === "contact" && method === "POST") {
-    const got = readContact(f);
-    const values = { message: f.message, email: f.email, phone: f.phone };
-    if (!got.ok) return got.spam ? redirect(res, "/contact?n=sent") : html(res, 400, contactPage(legal, { canSend: Boolean(mailer), error: got.error, values }));
-    if (!mailer) return html(res, 503, contactPage(legal, { canSend: false, values }));
-    if (!(await store.underLimit(`contact:ip:${ip}`, 5, 3600)) || !(await store.underLimit(`contact:email:${got.email}`, 3, 3600))) {
-      return html(res, 429, contactPage(legal, { canSend: true, error: "Too many messages. Wait an hour and try again, or email us.", values }));
-    }
-    const text = `New message from the Shipsar MCP contact form.\n\nFrom: ${got.email}\nPhone: ${got.phone ?? "not given"}\nSent: ${new Date().toISOString()}\n\n${got.message}\n\nReply to this email to answer ${got.email}.`;
-    try {
-      await mailer.send(legal.contactEmail, `Shipsar MCP contact: ${got.email}`, text, { replyTo: got.email });
-    } catch (e) {
-      console.error("Could not send a contact message:", e);
-      return html(res, 502, contactPage(legal, { canSend: true, error: `The message couldn't be sent just now. Please try again, or email ${legal.contactEmail}.`, values }));
-    }
-    return redirect(res, "/contact?n=sent");
-  }
-  if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
+  // The public site (src/site/routes.ts): home, features, pricing, about, docs, blog, written pages, legal pages,
+  // the contact form, robots.txt, sitemap.xml, RSS and llms.txt.
+  const signedInNow = Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE]));
+  const legalBase = { origin: base, legalName: config.legalName ?? "Shipsar", legalAddress: config.legalAddress, contactEmail: config.contactEmail ?? DEFAULT_CONTACT_EMAIL };
+  if (
+    await handleSite({ route, method, query, form: f, res, store, mailer, origin: base, signedIn: signedInNow, hasSessionCookie: Boolean(cookies[SESSION_COOKIE]), ip, legal: legalBase, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })
+  )
+    return;
 
   // Link-in-bio: public pages (/l/<handle>) and counted link clicks (/l/<handle>/<link id>).
   const bio = new BioStore(store);
@@ -437,11 +423,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return;
 
   const home = async (extra: Partial<HomeView> = {}, status = 200) => {
-    const [tokens, log, connections, apps] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id)]);
+    const [tokens, log, connections, apps, reportRow] = await Promise.all([store.listTokens(account.id), store.recent(account.id, 50), store.connections(account.id), store.listGrants(account.id), store.reports(account.id)]);
+    // Weekly mail for an agency's client goes to the agency admin (src/reports/run.ts), so show that address.
+    const reportTo = (await workspaces.contactEmails(account.id))[0] ?? account.email;
+    const reports = reportsView({ ...account, email: reportTo }, connections, reportRow, Boolean(mailer));
     return html(
       res,
       status,
-      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, reports, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -614,6 +603,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // Automation > Instagram: the post scheduler and the inbox (src/dashboard/schedulerInbox.ts).
   if (route.startsWith("automation") && (await handleSchedulerInbox({ route, method, query, form: f, account, store, config, render: (status, body) => html(res, status, body), go: (to) => redirect(res, to), fetch: deps.fetch }))) return;
 
+  // Weekly report email and SEO alerts.
+  const reported = await handleReportsRoute(route, method, raw, { store, config, mailer, account, who });
+  if (reported) return "error" in reported ? home({ error: reported.error }, reported.status) : redirect(res, reported.redirect);
+
   if (route === "password" && method === "POST") {
     const password = f.password ?? "";
     if (password.length < MIN_PASSWORD || password.length > MAX_PASSWORD) return home({ error: `The password must be ${MIN_PASSWORD} to ${MAX_PASSWORD} characters.` }, 400);
@@ -663,6 +656,23 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   if (route === "automation" || route.startsWith("automation/")) {
     const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
     if (await handleAutomation({ res, route, method, query, f, all, account, store, config, fetch: deps.fetch, html, redirect, cspWithInstagramImages })) return;
+  }
+
+  // Insights > Competitors (src/competitors/routes.ts).
+  if (await handleCompetitorRoutes(route, method, f, query, { account, store, config, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
+
+  // Insights > Post conversions (src/dashboard/conversions.ts).
+  if (route === "conversions") {
+    const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
+    if (await handleConversions({ res, route, method, query, account, store, config, fetch: deps.fetch, html, cspWithInstagramImages })) return;
+  }
+
+  // Insights > AI visibility (src/aivis/routes.ts).
+  if (await handleAiVisibilityRoutes(route, method, f, query, { account, store, all, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
+
+  // The owner's admin panel (src/site/admin/): only for OWNER_EMAILS; anyone else gets the 404 below.
+  if ((route === "admin" || route.startsWith("admin/")) && isOwner(config, account)) {
+    if (await handleAdmin({ route, method, query, form: f, account, store, config, origin: base, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
   }
 
   return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));

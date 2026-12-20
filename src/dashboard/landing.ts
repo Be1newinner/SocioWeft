@@ -41,7 +41,7 @@ export const SERVICES: Service[] = [
   {
     name: "Instagram",
     color: "#d6249f",
-    what: "Profile, posts, stories, tags, reach and audience, hashtags and competitor lookups. Comments, mentions and Direct messages. Publish photos, reels, stories and carousels after a dry run.",
+    what: "Profile, posts, stories, tags, reach and audience, hashtags, competitor lookups and daily competitor tracking. Comments, mentions and Direct messages. Publish photos, reels, stories and carousels after a dry run. Which posts and links led to sales in GA4.",
     tools: [
       "ig_profile",
       "ig_media",
@@ -52,6 +52,9 @@ export const SERVICES: Service[] = [
       "ig_account_insights",
       "ig_audience",
       "ig_lookup",
+      "ig_competitors",
+      "ig_competitor_history",
+      "ig_competitor_track",
       "ig_hashtag_media",
       "ig_comments",
       "ig_comment_reply",
@@ -64,6 +67,8 @@ export const SERVICES: Service[] = [
       "ig_messages",
       "ig_send_message",
       "ig_publish",
+      "ig_conversions",
+      "utm_link",
     ],
     access: ["read", "dry"],
   },
@@ -84,7 +89,7 @@ export const SERVICES: Service[] = [
   {
     name: "DataForSEO",
     color: "#f5c451",
-    what: "Keyword volume, ideas, difficulty and intent, live SERPs, rank checks, competitors and keyword gaps, top pages, Google Trends, backlinks, Business Profiles, brand mentions, and whether AI answers mention you.",
+    what: "Keyword volume, ideas, difficulty and intent, live SERPs, rank checks, competitors and keyword gaps, top pages, Google Trends, backlinks, Business Profiles, brand mentions, whether AI answers mention you, and daily AI visibility tracking with history.",
     tools: [
       "keyword_volume",
       "keyword_ideas",
@@ -106,6 +111,8 @@ export const SERVICES: Service[] = [
       "brand_mentions",
       "ai_answer_check",
       "ai_answer_results",
+      "ai_visibility",
+      "ai_visibility_prompts",
       "dataforseo_account",
       "dataforseo_find_location",
     ],

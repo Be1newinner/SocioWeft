@@ -23,6 +23,7 @@ import { checkAccount } from "../src/ranks/job.js";
 import { movement, RankStore } from "../src/ranks/store.js";
 import { buildServer } from "../src/tools.js";
 import { mayPost, WorkspaceStore } from "../src/workspaces/store.js";
+import { SiteStore } from "../src/site/store.js";
 
 const KEY = "a".repeat(64);
 const SECRET = "s".repeat(40);
@@ -75,6 +76,19 @@ describe("agency accounts: clients, team and assignments", () => {
     expect(account.id).toBe(solo.id);
     expect(role).toBe("owner");
     expect(account.workspace.all).toHaveLength(1);
+  });
+
+  it("mails a client's news to the agency admin and keeps clients out of the owner's user list", async () => {
+    const admin = (await store.createAccount("boss@agency.com", { verified: true }))!;
+    await ws.setProfile(admin.id, { kind: "agency", agencyName: "Bright Agency" });
+    const acme = (await ws.createClient(admin, "Acme")) as { id: string };
+    expect(await ws.contactEmails(acme.id)).toEqual(["boss@agency.com"]);
+    expect(await ws.contactEmails(admin.id)).toEqual(["boss@agency.com"]);
+    const site = new SiteStore(store);
+    const { rows, total } = await site.accounts();
+    expect(total).toBe(1);
+    expect(rows.map((r) => r.email)).toEqual(["boss@agency.com"]);
+    expect((await site.stats()).accounts).toBe(1);
   });
 
   it("lets the admin add clients, invite the team, and assign clients that members alone see", async () => {

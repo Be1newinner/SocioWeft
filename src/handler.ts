@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { CompetitorStore } from "./competitors/store.js";
+import { AiVisibilityStore } from "./aivis/store.js";
 import { accountToolConfig, instagramDeps } from "./external/accountEnv.js";
 import { openStore, readDashboardConfig, type DashboardConfig } from "./external/config.js";
 import { openMailer, type Mailer } from "./external/mail.js";
@@ -104,7 +106,9 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body?
   const notReady = connections.site ? null : "Set this account's website first, on the external MCP's settings page (Your website).";
   const gate = new StoreGate(d.store, caller.accountId, caller.name, notReady);
   const http = defaultHttp();
-  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), bio: { store: new BioStore(d.store), accountId: caller.accountId, origin: base },
+  const server = buildServer({ gate, google: tools.google, seo: { config: tools.seo, http }, dataforseo: { config: tools.dataforseo, http }, instagram: instagramDeps(connections, d.config.meta), competitors: { store: new CompetitorStore(d.store), accountId: caller.accountId },
+    aiVisibility: { store: new AiVisibilityStore(d.store), external: d.store, accountId: caller.accountId, http },
+    bio: { store: new BioStore(d.store), accountId: caller.accountId, origin: base },
     ranks: { store: new RankStore(d.store), accountId: caller.accountId },
     gbp: {
       client: gbpClientFor(connections.gbp, d.config) ?? undefined,
