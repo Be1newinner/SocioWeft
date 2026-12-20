@@ -106,7 +106,7 @@ export async function searchConsoleSection(s: ReportSources, now: Date): Promise
         { label: "CTR", now: x ? x.ctr_percent : null, before: y ? y.ctr_percent : null, kind: "percent" },
         { label: "Average position", now: x ? x.position : null, before: y ? y.position : null, kind: "position" },
       ],
-      lines: top.rows.length ? ["Top queries by clicks:", ...top.rows.map((r) => `${String((r as Record<string, unknown>).query)}: ${r.clicks} clicks, position ${r.position}`)] : undefined,
+      lines: top.rows.length ? ["Top queries by clicks:", ...top.rows.map((r) => `"${searchText((r as Record<string, unknown>).query)}": ${r.clicks} clicks, position ${r.position}`)] : undefined,
     };
   } catch (e) {
     return { title, metrics: [], problem: message(e) };
@@ -189,4 +189,14 @@ export async function instagramSection(s: ReportSources, now: Date): Promise<Rep
 export async function collectWeekly(s: ReportSources, now: Date = new Date()): Promise<WeeklyReport> {
   const sections = await Promise.all([searchConsoleSection(s, now), analyticsSection(s, now), instagramSection(s, now)]);
   return { site: s.site ? new URL(s.site).hostname : "your website", sections };
+}
+
+/**
+ * A search query as shown in an email. Searchers type these, so anyone can put
+ * text in them ("your site is suspended, visit …"): control characters and line
+ * breaks go, the length is capped, and the caller quotes it as a search.
+ */
+export function searchText(v: unknown, max = 80): string {
+  const t = String(v ?? "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }

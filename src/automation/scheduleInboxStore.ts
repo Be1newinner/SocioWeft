@@ -1,3 +1,4 @@
+import { disabledAccount } from "../external/schema.js";
 import { randomBytes } from "node:crypto";
 import type { Db, ExternalStore } from "../external/store.js";
 
@@ -296,7 +297,7 @@ export class ScheduleInboxStore {
   async duePosts(prepareSeconds: number, limit = 25): Promise<ScheduledPost[]> {
     const until = new Date(this.now().getTime() + prepareSeconds * 1000).toISOString();
     const rows = await this.q<PostRow>(
-      `SELECT * FROM mcpx_scheduled_posts WHERE status IN ('queued', 'processing') AND publish_at <= $1 AND (locked_until IS NULL OR locked_until < $2) ORDER BY publish_at ASC LIMIT ${Math.max(1, Math.min(100, Math.floor(limit)))}`,
+      `SELECT * FROM mcpx_scheduled_posts WHERE status IN ('queued', 'processing') AND publish_at <= $1 AND (locked_until IS NULL OR locked_until < $2) AND NOT ${disabledAccount("account_id")} ORDER BY publish_at ASC LIMIT ${Math.max(1, Math.min(100, Math.floor(limit)))}`,
       [until, this.at()],
     );
     return rows.map(toPost);

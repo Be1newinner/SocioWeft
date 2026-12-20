@@ -10,7 +10,8 @@ import { esc } from "../dashboard/pages.js";
  * only); an image line shows as a link instead.
  */
 
-const SAFE_URL = /^(https?:\/\/[^\s<>"']+|mailto:[^\s<>"']+|\/[^\s<>"']*|#[\w-]*)$/i;
+// A path must not start with // or /\ : browsers read those as another host.
+const SAFE_URL = /^(https?:\/\/[^\s<>"']+|mailto:[^\s<>"']+|\/(?![\/\\])[^\s<>"']*|#[\w-]*)$/i;
 
 export function safeUrl(url: string): string | null {
   const u = url.trim();
@@ -58,6 +59,8 @@ export interface Rendered {
 }
 
 export function renderMarkdown(src: string): Rendered {
+  // \u0000 and \u0001 mark code and links while rendering; typed ones would render as "undefined".
+  src = src.replace(/[\u0000\u0001]/g, "");
   const lines = src.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   const headings: { id: string; text: string }[] = [];

@@ -1,5 +1,5 @@
-import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { cronAuthorized as authorized, cronRefusal } from "../cronAuth.js";
 import type { DashboardConfig } from "../external/config.js";
 import type { ExternalStore } from "../external/store.js";
 import { runDailySnapshots, type ClientFor } from "./job.js";
@@ -15,10 +15,7 @@ import { CompetitorStore } from "./store.js";
 const BUDGET_MS = 45_000;
 
 export function cronAuthorized(secret: string | undefined, header: string | string[] | undefined): boolean {
-  if (!secret || secret.length < 16 || typeof header !== "string") return false;
-  const want = Buffer.from(`Bearer ${secret}`);
-  const got = Buffer.from(header);
-  return got.length === want.length && timingSafeEqual(got, want);
+  return authorized(secret, header);
 }
 
 export async function handleCompetitorCron(
@@ -31,8 +28,8 @@ export async function handleCompetitorCron(
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
   };
   const secret = opts.secret ?? process.env.CRON_SECRET?.trim();
-  if (!secret) return json(503, { error: "CRON_SECRET isn't set, so the competitor snapshot job can't run." });
-  if (!cronAuthorized(secret, req.headers.authorization)) return json(401, { error: "Unauthorized" });
+  const refused = cronRefusal(secret, req.headers.authorization, "competitor snapshot job");
+  if (refused) return json(refused.status, { error: refused.error });
   if (req.method !== "GET" && req.method !== "POST") return json(405, { error: "Method not allowed" });
   const now = opts.now ?? Date.now;
   try {

@@ -28,6 +28,13 @@ export interface JobDeps {
 export const WHO = "Reports & alerts";
 /** A report counts as sent for the week once this long has passed since the last one. */
 const WEEKLY_GAP_MS = 5 * 86_400_000;
+/** Days after the chosen weekday on which a report that wasn't sent yet still goes. */
+export const CATCH_UP_DAYS = 2;
+
+/** True on the chosen weekday (UTC) and the CATCH_UP_DAYS after it. */
+export function weeklyDue(weekday: number, now: Date): boolean {
+  return (now.getUTCDay() - weekday + 7) % 7 <= CATCH_UP_DAYS;
+}
 /** Alerts are checked about once a day. */
 const ALERTS_GAP_MS = 20 * 3_600_000;
 const PARALLEL = 3;
@@ -144,10 +151,12 @@ export async function runDue(d: JobDeps, budgetMs: number): Promise<RunSummary> 
   const now = d.now?.() ?? new Date();
   const summary: RunSummary = { reports: { sent: 0, failed: 0 }, alerts: { checked: 0, sent: 0, failed: 0 }, left: 0 };
 
-  // Weekly reports: due on the account's chosen day (UTC), once a week.
+  // Weekly reports: due on the account's chosen day (UTC), once a week. A report a run
+  // couldn't reach (out of time, or a missed run) is still sent on the next CATCH_UP_DAYS days;
+  // the 5-day gap since the last send stops it going twice.
   const dueWeekly: string[] = [];
   for (const id of await d.store.dueReports("weekly", new Date(now.getTime() - WEEKLY_GAP_MS), 1000)) {
-    if ((await d.store.reports(id)).settings.weekly.weekday === now.getUTCDay()) dueWeekly.push(id);
+    if (weeklyDue((await d.store.reports(id)).settings.weekly.weekday, now)) dueWeekly.push(id);
   }
   summary.left += await pool(dueWeekly, () => left() <= 0, async (id) => {
     const r = await sendWeeklyReport(d, id);

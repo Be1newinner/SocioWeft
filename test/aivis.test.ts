@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { buildServer } from "../src/tools.js";
 import { newDb as newPgMem } from "pg-mem";
 import { aiOverviewAnswer, estimate } from "../src/aivis/engines.js";
 import { cronAuthorized, handleAiVisibilityCron } from "../src/aivis/cron.js";
@@ -252,6 +255,57 @@ describe("AI visibility: tracking", () => {
     expect(await aiv.removePrompt(account.id, p.id)).toBe(true);
     expect((await aiv.checks(account.id, DAY)).some((c) => c.promptId === p.id)).toBe(false);
     expect(await aiv.removePrompt(account.id, p.id)).toBe(false);
+  });
+
+  it("keeps what a removed prompt's checks cost, so removing prompts can't reset the monthly cap", async () => {
+    await aiv.setEnabled(account.id, true);
+    await job();
+    const before = await aiv.monthSpend(account.id, DAY);
+    expect(before).toBeGreaterThan(0);
+    for (const p of await aiv.prompts(account.id)) await aiv.removePrompt(account.id, p.id);
+    expect(await aiv.monthSpend(account.id, DAY)).toBeCloseTo(before, 6);
+  });
+
+  it("records a paid retry on a day whose first try failed, instead of losing it", async () => {
+    const [p] = await aiv.prompts(account.id);
+    await aiv.addCheck({ accountId: account.id, promptId: p.id, engine: "chatgpt", day: DAY, taskId: null, costUsd: 0, error: "Task refused." });
+    await aiv.addCheck({ accountId: account.id, promptId: p.id, engine: "chatgpt", day: DAY, taskId: "task-paid", costUsd: 0.0012 });
+    const [c] = (await aiv.checks(account.id, DAY)).filter((x) => x.promptId === p.id && x.engine === "chatgpt");
+    expect(c).toMatchObject({ status: "queued" });
+    expect(await aiv.monthSpend(account.id, DAY)).toBeCloseTo(0.0012, 6);
+    expect((await aiv.pending(10, account.id)).map((x) => x.taskId)).toContain("task-paid");
+    // A queued check is never overwritten by another try.
+    await aiv.addCheck({ accountId: account.id, promptId: p.id, engine: "chatgpt", day: DAY, taskId: "task-other", costUsd: 0.0012 });
+    expect((await aiv.pending(10, account.id)).map((x) => x.taskId)).not.toContain("task-other");
+  });
+
+  it("doesn't free the day after a timeout, which may have been charged, so it can't pay twice", async () => {
+    await aiv.setEnabled(account.id, true);
+    const slow: SeoHttp = { fetch: async () => { throw Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }); }, now: () => now };
+    const r = await queueAccount({ external: store, store: aiv, http: slow }, await aiv.settings(account.id), true);
+    expect(r.queued).toBe(0);
+    expect((await aiv.settings(account.id)).lastQueuedDay).toBe(DAY);
+    expect((await aiv.settings(account.id)).lastError).toMatch(/may have charged/);
+    expect((await queueAccount({ external: store, store: aiv, http }, await aiv.settings(account.id), true)).why).toMatch(/today/);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("won't add prompts over MCP while tracking is on, so a tool call can't raise the spend the user confirmed", async () => {
+    const allow = { allowGoogleRead: async () => undefined, logGoogleFailure: async () => undefined, allowExternal: async () => undefined, logExternalFailure: async () => undefined };
+    const server = buildServer({ gate: allow, aiVisibility: { store: aiv, external: store, accountId: account.id, http } } as never);
+    const [x, y] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "test", version: "1" });
+    await Promise.all([server.connect(x), client.connect(y)]);
+    const call = async (args: Record<string, unknown>) => client.callTool({ name: "ai_visibility_prompts", arguments: args });
+    expect((await call({ add: ["seo agency near me"] })).isError).toBeFalsy();
+    await aiv.setEnabled(account.id, true);
+    const refused = await call({ add: ["one more paid prompt"] });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.content)).toMatch(/dashboard/);
+    expect((await aiv.prompts(account.id)).map((p) => p.text)).not.toContain("one more paid prompt");
+    const [p] = await aiv.prompts(account.id);
+    expect((await call({ remove: [p.id] })).isError).toBeFalsy();
+    await client.close();
   });
 
   describe("pages", () => {

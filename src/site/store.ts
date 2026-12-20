@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Db, ExternalStore } from "../external/store.js";
 import { WORKSPACE_EMAIL_DOMAIN } from "../workspaces/schema.js";
+import { WorkspaceStore } from "../workspaces/store.js";
 
 /** Leaves out agency client workspaces, which are accounts with made-up addresses. */
 const NOT_WORKSPACE = `email NOT LIKE '%@${WORKSPACE_EMAIL_DOMAIN}'`;
@@ -59,12 +60,7 @@ export const SITE_SCHEMA = [
     value       TEXT NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL
   )`,
-  `CREATE TABLE IF NOT EXISTS mcpx_site_account_flags (
-    account_id   TEXT PRIMARY KEY,
-    disabled_at  TIMESTAMPTZ NOT NULL,
-    disabled_by  TEXT NOT NULL,
-    reason       TEXT
-  )`,
+  // mcpx_site_account_flags lives in the core schema (src/external/schema.ts), created before these.
   `CREATE TABLE IF NOT EXISTS mcpx_admin_log (
     id       TEXT PRIMARY KEY,
     at       TIMESTAMPTZ NOT NULL,
@@ -194,6 +190,9 @@ export function slugify(s: string): string {
     .slice(0, 80)
     .replace(/-+$/g, "");
 }
+
+/** disabled_by on a client workspace disabled because its agency was. */
+const CLIENT_OF = "agency:";
 
 export const validSlug = (s: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s) && s.length <= 80;
 
@@ -435,13 +434,19 @@ export class SiteStore {
    * (the owner of the account turns MCP access back on themselves).
    */
   async disableAccount(accountId: string, by: string, reason: string | null): Promise<void> {
-    await this.q(`DELETE FROM mcpx_site_account_flags WHERE account_id = $1`, [accountId]);
-    await this.q(`INSERT INTO mcpx_site_account_flags (account_id, disabled_at, disabled_by, reason) VALUES ($1, $2, $3, $4)`, [accountId, this.at(), by, reason]);
-    await this.q(`UPDATE mcpx_accounts SET enabled = false, session_version = session_version + 1 WHERE id = $1`, [accountId]);
-    await this.ext.log(accountId, { who: "Shipsar admin", tool: null, resource: "account", target: "disabled", outcome: "applied" });
+    // An agency's client workspaces go with it: their tokens, crons and reports stop too.
+    const clients = (await new WorkspaceStore(this.ext).clients(accountId)).map((c) => c.id);
+    for (const id of [accountId, ...clients]) {
+      await this.q(`DELETE FROM mcpx_site_account_flags WHERE account_id = $1`, [id]);
+      await this.q(`INSERT INTO mcpx_site_account_flags (account_id, disabled_at, disabled_by, reason) VALUES ($1, $2, $3, $4)`, [id, this.at(), id === accountId ? by : `${CLIENT_OF}${accountId}`, reason]);
+      await this.q(`UPDATE mcpx_accounts SET enabled = false, session_version = session_version + 1 WHERE id = $1`, [id]);
+    }
+    await this.ext.log(accountId, { who: "Shipsar admin", tool: null, resource: "account", target: "disabled", outcome: "applied", ...(clients.length ? { params: { clients_disabled: clients.length } } : {}) });
   }
 
   async enableAccount(accountId: string): Promise<void> {
+    // Clients disabled along with this agency come back with it (their owner turns MCP access back on).
+    await this.q(`DELETE FROM mcpx_site_account_flags WHERE disabled_by = $1`, [`${CLIENT_OF}${accountId}`]);
     await this.q(`DELETE FROM mcpx_site_account_flags WHERE account_id = $1`, [accountId]);
     await this.ext.log(accountId, { who: "Shipsar admin", tool: null, resource: "account", target: "enabled again", outcome: "applied" });
   }

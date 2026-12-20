@@ -228,6 +228,109 @@ describe("dashboard: sign-up types, clients and viewers", () => {
   });
 });
 
+describe("dashboard: what team members may do in a client", () => {
+  let server: Server;
+  let origin: string;
+  let store: ExternalStore;
+  let mail: { to: string; text: string }[];
+  const mailer: Mailer = { send: async (to, _subject, text) => void mail.push({ to, text }) };
+
+  beforeAll(async () => {
+    server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      let form: Form | undefined;
+      if (req.method === "POST") {
+        form = {};
+        for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString())) form[k] = v;
+      }
+      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, meta: null, secureCookies: false };
+      await handleDashboard(req, res, form, { store, config, mailer, fetch: async () => new Response("{}", { status: 500 }) });
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  beforeEach(() => {
+    store = newStore();
+    mail = [];
+  });
+  afterAll(() => server.close());
+
+  const get = (path: string, cookie = "") => fetch(origin + path, { redirect: "manual", headers: cookie ? { cookie } : {} });
+  const post = (path: string, form: Record<string, string>, cookie = "") =>
+    fetch(origin + path, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin, ...(cookie ? { cookie } : {}) }, body: new URLSearchParams(form).toString() });
+  const signIn = async (email: string, kind?: "agency") => {
+    const a = (await store.createAccount(email, { verified: true, passwordHash: await hashPassword("a long enough password") }))!;
+    if (kind) await new WorkspaceStore(store).setProfile(a.id, { kind, agencyName: "Bright Agency" });
+    return { a, cookie: `${SESSION_COOKIE}=${makeSession(SECRET, a.id, a.sessionVersion)}` };
+  };
+  /** An agency with one client, and a team member assigned to it with the given role. */
+  const agencyWithMember = async (role: "editor" | "viewer") => {
+    const boss = await signIn("boss@agency.com", "agency");
+    const added = await post("/agency/clients/add", { name: "Acme" }, boss.cookie);
+    const acmeId = (added.headers.get("set-cookie") ?? "").match(/mcpx_ws=([^;]*)/)![1];
+    await post("/agency/team/invite", { email: "sam@agency.com" }, boss.cookie);
+    const t = new URL(mail[0].text.match(/https?:\/\/\S+/)![0]).searchParams.get("t")!;
+    const sam = await signIn("sam@agency.com");
+    await post("/invite/accept", { t }, sam.cookie);
+    await post("/agency/assign", { client: acmeId, account: sam.a.id, role }, boss.cookie);
+    return { boss, sam, acmeId, samIn: `${sam.cookie}; mcpx_ws=${acmeId}`, bossIn: `${boss.cookie}; mcpx_ws=${acmeId}` };
+  };
+
+  it("lets only the client's admin make tokens or approve apps, since those outlive an assignment", async () => {
+    const { samIn, bossIn, acmeId } = await agencyWithMember("editor");
+    expect((await post("/tokens", { name: "Mine forever" }, samIn)).status).toBe(403);
+    expect(await store.listTokens(acmeId)).toHaveLength(0);
+    expect((await get("/authorize?client_id=x", samIn)).status).toBe(403);
+    expect((await post("/authorize", { client_id: "x", decision: "allow" }, samIn)).status).toBe(403);
+    expect((await post("/tokens", { name: "Agency token" }, bossIn)).status).toBe(200);
+    expect(await store.listTokens(acmeId)).toHaveLength(1);
+  });
+
+  it("stops a viewer from replacing the client's Google or Instagram connection through the connect links", async () => {
+    const { samIn } = await agencyWithMember("viewer");
+    for (const path of ["/connect/google", "/connect/google/callback?code=x&state=y", "/connect/instagram", "/connect/instagram/callback?code=x&state=y"]) {
+      const res = await get(path, samIn);
+      expect(res.status, path).toBe(403);
+      expect(res.headers.get("location"), path).toBeNull();
+    }
+  });
+
+  it("saves a Google connection only into the workspace the sign-in started from", async () => {
+    const { boss, bossIn, acmeId } = await agencyWithMember("viewer");
+    const start = await get("/connect/google", bossIn);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    expect(state.startsWith(`${acmeId}~`)).toBe(true);
+    const stateCookie = start.headers.get("set-cookie")!.split(";")[0];
+    // The callback lands while the agency's own account is selected: refused, nothing saved.
+    const cb = await get(`/connect/google/callback?code=x&state=${encodeURIComponent(state)}`, `${boss.cookie}; ${stateCookie}`);
+    expect(cb.status).toBe(400);
+    expect(await cb.text()).toContain("came from somewhere else");
+    expect((await store.connections(boss.a.id)).google).toBeUndefined();
+  });
+
+  it("names the client on the app approval page", async () => {
+    const { bossIn } = await agencyWithMember("viewer");
+    const reg = await fetch(origin + "/register", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ redirect_uris: "https://claude.ai/cb", token_endpoint_auth_method: "none", client_name: "Claude" }).toString() });
+    const { client_id } = (await reg.json()) as { client_id: string };
+    const q = new URLSearchParams({ client_id, redirect_uri: "https://claude.ai/cb", response_type: "code", code_challenge: "a".repeat(43), code_challenge_method: "S256" });
+    const page = await (await get(`/authorize?${q}`, bossIn)).text();
+    expect(page).toContain("of the client <strong>Acme</strong>");
+  });
+
+  it("disables an agency's clients along with it, and brings them back with it", async () => {
+    const { boss, acmeId } = await agencyWithMember("viewer");
+    await store.setEnabled(acmeId, true, "x");
+    const site = new SiteStore(store);
+    await site.disableAccount(boss.a.id, "owner@shipsar.com", "abuse");
+    expect(await store.disabled(acmeId)).toBe(true);
+    expect(await store.enabled(acmeId)).toBe(false);
+    await site.enableAccount(boss.a.id);
+    expect(await store.disabled(acmeId)).toBe(false);
+    expect(await store.disabled(boss.a.id)).toBe(false);
+  });
+});
+
 describe("PDF writer", () => {
   it("measures, wraps and encodes text for the standard fonts", () => {
     expect(textWidth("Hello", 10)).toBeCloseTo(22.78, 1);

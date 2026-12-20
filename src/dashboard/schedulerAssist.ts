@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Account, ExternalStore } from "../external/store.js";
 import type { GraphClient } from "../instagram/graph.js";
 import { BLOCKS, bestTimes, type BestTimes } from "../automation/bestTimes.js";
-import { BRIEF_MAX, CAPTION_MODEL, cleanDrafts, composeCaption, DraftError, DRAFTS_PER_DAY, DRAFTS_PER_HOUR, TONES, topCaptions, type CaptionDraft, type Drafter, type Tone } from "../automation/captionAssist.js";
+import { BRIEF_MAX, CAPTION_MODEL, cleanDrafts, composeCaption, DraftError, DRAFTS_PER_DAY, DRAFTS_PER_HOUR, draftsPerDayTotal, TONES, topCaptions, type CaptionDraft, type Drafter, type Tone } from "../automation/captionAssist.js";
 import { recentPostStats } from "../automation/postStats.js";
 import { CAPTION_MAX, validTimeZone } from "../automation/publisher.js";
 
@@ -135,6 +135,11 @@ export async function runAssist(ctx: AssistContext): Promise<{ values: Scheduler
     }
     if (!(await store.underLimit(`captions:h:${account.id}`, DRAFTS_PER_HOUR, 3600)) || !(await store.underLimit(`captions:d:${account.id}`, DRAFTS_PER_DAY, 86_400))) {
       assist.error = `The caption helper allows ${DRAFTS_PER_HOUR} drafts an hour and ${DRAFTS_PER_DAY} a day per account. Try again later.`;
+      return done(429);
+    }
+    // The server's key is shared by every account: a cap on all drafts per day, after the account's own limits.
+    if (!(await store.underLimit(`captions:all:${new Date().toISOString().slice(0, 10)}`, draftsPerDayTotal(), 86_400))) {
+      assist.error = "The caption helper has reached today's limit for this server. Try again tomorrow.";
       return done(429);
     }
     // The account's best captions teach Claude its voice; without them it still drafts.

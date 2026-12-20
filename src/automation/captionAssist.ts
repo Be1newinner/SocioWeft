@@ -20,6 +20,15 @@ export const DRAFT_COUNT = 3;
 export const EXAMPLE_COUNT = 8;
 /** Drafts per account: per hour and per day. */
 export const DRAFTS_PER_HOUR = 20;
+/**
+ * Drafts for all accounts together per UTC day (CAPTION_DRAFTS_PER_DAY_TOTAL,
+ * default 300). Every draft bills the server's one ANTHROPIC_API_KEY and anyone
+ * can sign up, so per-account limits alone don't cap the bill.
+ */
+export function draftsPerDayTotal(env: NodeJS.ProcessEnv = process.env): number {
+  const n = Number(env.CAPTION_DRAFTS_PER_DAY_TOTAL);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : 300;
+}
 export const DRAFTS_PER_DAY = 60;
 
 export const TONES = {
@@ -130,13 +139,18 @@ const DraftsSchema = z.object({
   options: z.array(z.object({ text: z.string(), hashtags: z.array(z.string()) })),
 });
 
-/** Drafts with the Claude API. One client per key; the SDK retries passing errors once. */
-export function claudeDrafter(apiKey: string, client: Anthropic = new Anthropic({ apiKey, maxRetries: 1, timeout: 40_000 })): Drafter {
+/**
+ * Drafts with the Claude API. No SDK retries and a 30-second timeout, so a slow
+ * answer fails inside the dashboard function's 60 seconds rather than being
+ * billed and then cut off.
+ */
+export function claudeDrafter(apiKey: string, client: Anthropic = new Anthropic({ apiKey, maxRetries: 0, timeout: 30_000 })): Drafter {
   return async (req) => {
     const res = await client.beta.messages
       .parse({
         model: CAPTION_MODEL,
-        max_tokens: 8000,
+        // Three captions under 1,200 characters each, with hashtags, fit well inside this.
+        max_tokens: 4000,
         // On a safety decline, the API retries on the model it picks for that kind of decline.
         betas: ["server-side-fallback-2026-07-01"],
         fallbacks: "default",

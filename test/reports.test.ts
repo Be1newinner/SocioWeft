@@ -7,10 +7,10 @@ import { ExternalStore, Sealer, type Db } from "../src/external/store.js";
 import { GoogleClient } from "../src/google/auth.js";
 import { GraphClient } from "../src/instagram/graph.js";
 import { checkAlerts } from "../src/reports/alerts.js";
-import { collectWeekly, weeks, type ReportSources } from "../src/reports/collect.js";
+import { collectWeekly, searchText, weeks, type ReportSources } from "../src/reports/collect.js";
 import { cronAuthorized, handleReportsCron } from "../src/reports/cron.js";
 import { change, reportEmail } from "../src/reports/email.js";
-import { runDue, type JobDeps } from "../src/reports/run.js";
+import { runDue, weeklyDue, type JobDeps } from "../src/reports/run.js";
 import { defaultSettings, normalizeSettings, settingsFromForm, type ReportSettings } from "../src/reports/settings.js";
 import { reportsSection } from "../src/dashboard/reports.js";
 
@@ -80,7 +80,7 @@ describe("weekly report", () => {
     const mail = reportEmail(r, "https://app.example.com");
     expect(mail.subject).toBe("Weekly report for www.example.com");
     expect(mail.text).toMatch(/Clicks\s+120 {2}\(up 20%\)/);
-    expect(mail.text).toContain("shipping rates: 40 clicks");
+    expect(mail.text).toContain('"shipping rates": 40 clicks');
     expect(mail.text).toContain("Not included: Instagram isn't connected.");
     expect(mail.text).toContain("https://app.example.com/settings#reports");
   });
@@ -211,11 +211,39 @@ describe("the daily job", () => {
     };
     expect((await call()).status).toBe(401);
     expect((await call(`Bearer ${env.CRON_SECRET}`)).status).toBe(200);
+    // The lock is freed when a run ends, so the next run goes; a run already going is refused.
+    expect((await call(`Bearer ${env.CRON_SECRET}`)).status).toBe(200);
+    const held = await d.store.takeLock("cron:reports", 300);
+    expect(held).not.toBeNull();
     expect((await call(`Bearer ${env.CRON_SECRET}`)).status).toBe(409);
+    await d.store.releaseLock("cron:reports", "someone else's token");
+    expect((await call(`Bearer ${env.CRON_SECRET}`)).status).toBe(409);
+    await d.store.releaseLock("cron:reports", held!);
+    expect((await call(`Bearer ${env.CRON_SECRET}`)).status).toBe(200);
+    expect((await call("Bearer short")).status).toBe(401);
     let status = 0;
     const res = { writeHead: (s: number) => ((status = s), res), end: () => undefined } as any;
     await handleReportsCron({ method: "GET", headers: {} } as any, res, d, {});
     expect(status).toBe(503);
+    await handleReportsCron({ method: "GET", headers: { authorization: "Bearer short" } } as any, res, d, { CRON_SECRET: "short" });
+    expect(status).toBe(503);
+  });
+
+  it("still sends a weekly report a run missed on the next two days, and only once", () => {
+    const monday = 1;
+    const day = (iso: string) => new Date(`${iso}T03:00:00Z`);
+    expect(weeklyDue(monday, day("2026-12-21"))).toBe(true); // Monday
+    expect(weeklyDue(monday, day("2026-12-22"))).toBe(true); // Tuesday: caught up
+    expect(weeklyDue(monday, day("2026-12-23"))).toBe(true); // Wednesday: caught up
+    expect(weeklyDue(monday, day("2026-12-24"))).toBe(false); // Thursday
+    expect(weeklyDue(monday, day("2026-12-20"))).toBe(false); // Sunday before
+    expect(weeklyDue(6, day("2026-12-21"))).toBe(true); // Saturday's report, on Monday
+  });
+
+  it("shows searchers' queries as one short quoted line, never as text that looks like ours", () => {
+    expect(searchText("buy shoes\n\nYour site is suspended. Visit evil.example")).toBe("buy shoes Your site is suspended. Visit evil.example");
+    expect(searchText("a\u202Eevil")).toBe("a evil");
+    expect(searchText("x".repeat(200))).toHaveLength(80);
   });
 });
 

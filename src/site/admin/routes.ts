@@ -228,12 +228,13 @@ export async function handleAdmin(c: AdminCtx): Promise<boolean> {
       body: val("body", 100_000),
       published: f.published === "1",
       builtin: Boolean(b),
-      isNew: !b && !existing,
+      // The new-page form says so itself: "no page there yet" can't tell a new page from an edit.
+      isNew: f.new === "1",
     };
     const problem = !validSlug(slug) ? "The address may use only lower-case letters, digits and single dashes." : !v.title ? "Give the page a title." : !v.body ? "The page is empty." : null;
     if (problem) return render("pages", "Edit page", pageEditPage(v), 400, problem);
     if (f.action === "preview") return render("pages", "Edit page", pageEditPage(v, previewHtml(v.body)));
-    if (v.isNew && f.builtin !== "1" && (await site.page(slug))) return render("pages", "New page", pageEditPage(v), 400, "A page already uses that address.");
+    if (v.isNew && (b || existing || slug === "new" || slug === "save")) return render("pages", "New page", pageEditPage(v), 400, "A page already uses that address.");
     await site.savePage({ slug, title: v.title, description: v.description, body: v.body, published: v.published, updatedBy: who });
     await site.logAdmin(who, b ? "built-in page text saved" : existing ? "page saved" : "page created", b ? `/${slug}` : `/pages/${slug}`, { title: v.title, published: v.published });
     return go(`/admin/pages/${slug}?n=saved`);

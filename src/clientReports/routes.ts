@@ -173,6 +173,8 @@ export async function handleClientReports(d: ClientReportDeps): Promise<boolean>
     if ("error" in to) return show(400, to.error);
     if (!validMonth(f.month)) return show(400, "Pick a month.");
     if (!(await store.underLimit(`reports:email:${account.id}`, 20, 86_400))) return show(429, "Too many report emails today. Try again tomorrow.");
+    // Per person too: the per-workspace limit alone multiplies with an agency's clients (up to 100).
+    if (!(await store.underLimit(`reports:email:person:${me.id}`, 30, 86_400))) return show(429, "You've sent many report emails today. Try again tomorrow.");
     const { pdf, clientName, monthName } = await build(f.month!);
     try {
       await d.mailer.send(to.list.join(", "), `${clientName}: ${monthName} report`, `Hello,\n\nAttached is the ${monthName} report for ${clientName}.\n\nReply to this email with any questions.\n`, {

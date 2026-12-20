@@ -135,6 +135,8 @@ export class Engine {
   private async context(igUserId: string): Promise<{ route: Route; m: Messenger } | null> {
     const route = await this.d.auto.route(igUserId);
     if (!route || !route.enabled || !route.pageToken) return null;
+    // An account the owner disabled sends nothing.
+    if (await this.d.store.disabled(route.accountId)) return null;
     const ig = (await this.d.store.connections(route.accountId)).instagram;
     const userToken = ig && ig.accounts.some((a) => a.id === igUserId) && (!ig.expiresAt || Date.parse(ig.expiresAt) > this.now()) ? ig.token : null;
     return { route, m: new Messenger(route.pageId, route.pageToken, userToken, this.d.appSecret, this.d.fetch) };

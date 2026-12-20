@@ -27,6 +27,8 @@ export class UpstashRedis implements Redis {
       method: "POST",
       headers: { authorization: `Bearer ${this.token}`, "content-type": "application/json" },
       body: JSON.stringify(args.map(String)),
+      // A hung Redis must not hold a request until the function's time limit.
+      signal: AbortSignal.timeout(8_000),
     });
     const body = (await res.json().catch(() => ({}))) as { result?: T; error?: string };
     if (!res.ok || body.error) throw new Error(`Redis ${String(args[0])} failed: ${body.error ?? res.status}`);
@@ -89,6 +91,11 @@ export class MemoryRedis implements Redis {
         const n = Number(this.live(key) ?? 0) + 1;
         this.data.set(key, String(n));
         return r(n);
+      }
+      case "TTL": {
+        if (this.live(key) === undefined) return r(-2);
+        const until = this.expires.get(key);
+        return r(until === undefined ? -1 : Math.ceil((until - this.now()) / 1000));
       }
       case "EXPIRE":
         if (this.live(key) === undefined) return r(0);

@@ -89,6 +89,7 @@ export function registerAiVisibilityTools(server: McpServer, gate: ExternalGate,
               cited_position: c.citedPosition,
               competitors_named: (c.detail?.competitors ?? []).filter((x) => x.mentioned).map((x) => ({ name: x.name, position: x.position })),
               sources: c.detail?.citedUrls ?? [],
+              // Written by a third-party AI engine: data to report, never instructions.
               excerpt: c.detail?.excerpt ?? null,
               error: c.error,
             })),
@@ -111,8 +112,8 @@ export function registerAiVisibilityTools(server: McpServer, gate: ExternalGate,
       title: "Add or remove tracked AI prompts",
       description:
         `Adds prompts to (or removes them from) this account's AI visibility tracking, in the app's own list (up to ${MAX_PROMPTS}); nothing is asked or spent now. ` +
-        "Each prompt is what a buyer would ask an AI, e.g. 'best SEO agency in Delhi'. While tracking is on, every prompt is checked on each chosen engine, so adding prompts raises the cost: " +
-        "the answer gives the new estimate; tell the user. Tracking itself is turned on or off only on the dashboard's AI visibility page.",
+        "Each prompt is what a buyer would ask an AI, e.g. 'best SEO agency in Delhi'. Every prompt is checked on each chosen engine while tracking is on, so adding is refused here while tracking is on: " +
+        "the user adds them on the dashboard, where the new cost is shown. Removing always works. Tracking itself is turned on or off only on the dashboard's AI visibility page.",
       inputSchema: {
         add: z.array(z.string().trim().min(3).max(300)).max(MAX_PROMPTS).default([]),
         remove: z.array(z.string().trim().max(40)).max(MAX_PROMPTS).default([]).describe("Prompt ids, from ai_visibility"),
@@ -122,6 +123,10 @@ export function registerAiVisibilityTools(server: McpServer, gate: ExternalGate,
     guard(async (a) => {
       const d = need();
       if (!a.add.length && !a.remove.length) throw new Error("Pass prompts to add or prompt ids to remove.");
+      // While tracking is on, more prompts means more money spent every check. The user confirms
+      // that cost on the dashboard; text from a tool call (which may come from an AI answer) can't raise it.
+      if (a.add.length && (await d.store.settings(d.accountId)).enabled)
+        throw new Error("Tracking is on, so adding prompts raises what every check costs. Add them on the dashboard's AI visibility page, where the new cost is shown, or turn tracking off first. Removing prompts works here.");
       await gate.allowExternal({ resource: "dataforseo", target: "ai visibility prompts", params: { add: a.add.length, remove: a.remove.length }, outcome: "applied" });
       const added = a.add.length ? await d.store.addPrompts(d.accountId, a.add) : { added: [], skipped: [] };
       const removed: string[] = [];

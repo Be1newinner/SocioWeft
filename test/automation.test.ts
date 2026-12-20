@@ -138,7 +138,7 @@ describe("webhook", () => {
 
   it("answers Meta's verification only with the verify token, and takes only signed deliveries", async () => {
     const store = new ExternalStore(newDb(), new MemoryRedis(), new Sealer(KEY));
-    const automation: AutomationConfig = { verifyToken: "vt-123", appSecret: APP_SECRET, cronSecret: "cron-s", hourlyLimit: 190 };
+    const automation: AutomationConfig = { verifyToken: "vt-123", appSecret: APP_SECRET, cronSecret: "cron-secret-0123456789", hourlyLimit: 190 };
     const d = { store, config: { publicUrl: "https://app.example.com" } as DashboardConfig, automation };
     const get = (q: string) => handleMetaWebhook({ method: "GET", url: `/api/meta-webhook?${q}`, headers: {}, rawBody: "" }, d);
     expect(await get("hub.mode=subscribe&hub.verify_token=vt-123&hub.challenge=42")).toMatchObject({ status: 200, body: "42" });
@@ -152,7 +152,7 @@ describe("webhook", () => {
     expect((await post({ "x-hub-signature-256": "sha256=00" })).status).toBe(401);
     expect(await post({ "x-hub-signature-256": sig })).toMatchObject({ status: 200, body: "EVENT_RECEIVED" });
     expect((await handleAutomationCron("Bearer nope", d)).status).toBe(401);
-    expect(await handleAutomationCron("Bearer cron-s", d)).toMatchObject({ status: 200, body: JSON.stringify({ ran: 0 }) });
+    expect(await handleAutomationCron("Bearer cron-secret-0123456789", d)).toMatchObject({ status: 200, body: JSON.stringify({ ran: 0 }) });
   });
 
   it("reads its settings from the environment", () => {

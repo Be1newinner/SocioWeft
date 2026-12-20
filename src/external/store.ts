@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Redis } from "./redis.js";
 import { normalizeSettings, type ReportSettings, type ReportState } from "../reports/settings.js";
-import { SCHEMA } from "./schema.js";
+import { disabledAccount, SCHEMA } from "./schema.js";
 
 /**
  * Everything the external MCP keeps, never in the admin panel's database:
@@ -259,6 +259,18 @@ export class ExternalStore {
     await this.q(`UPDATE mcpx_accounts SET verified = true WHERE id = $1`, [id]);
   }
 
+  /**
+   * Google proved the address of an account that was never confirmed. Whoever
+   * signed up with a password before may not own the address (pre-account
+   * hijacking), so that password is dropped and every session ends.
+   */
+  async verifyByProvider(id: string): Promise<void> {
+    const [r] = await this.q<{ password_hash: string | null; verified: boolean }>(`SELECT password_hash, verified FROM mcpx_accounts WHERE id = $1`, [id]);
+    if (!r || r.verified) return;
+    await this.q(`UPDATE mcpx_accounts SET verified = true, password_hash = NULL, session_version = session_version + 1 WHERE id = $1`, [id]);
+    if (r.password_hash) await this.log(id, { who: "account", tool: null, resource: "account", target: "password", outcome: "applied", params: { cleared: "unconfirmed sign-up password dropped after Google sign-in" } });
+  }
+
   /** Saves a new password hash and signs out every session. */
   async setPassword(id: string, passwordHash: string): Promise<void> {
     await this.q(`UPDATE mcpx_accounts SET password_hash = $2, session_version = session_version + 1 WHERE id = $1`, [id, passwordHash]);
@@ -427,6 +439,11 @@ export class ExternalStore {
     await this.q(`UPDATE mcpx_oauth_grants SET revoked_at = $3 WHERE (access_hash = $1 OR refresh_hash = $1) AND client_id = $2 AND revoked_at IS NULL`, [h, clientId, this.at()]);
   }
 
+  /** True when the owner disabled this account in the admin panel: no sign-in, no tools, no background jobs. */
+  async disabled(accountId: string): Promise<boolean> {
+    return (await this.q(`SELECT account_id FROM mcpx_site_account_flags WHERE account_id = $1`, [accountId])).length > 0;
+  }
+
   // ---------- Switch ----------
   async setEnabled(id: string, enabled: boolean, by: string): Promise<void> {
     await this.q(`UPDATE mcpx_accounts SET enabled = $2, enabled_at = $3 WHERE id = $1`, [id, enabled, this.at()]);
@@ -563,7 +580,7 @@ export class ExternalStore {
     const [flag, stamp] = kind === "weekly" ? ["weekly_enabled", "report_sent_at"] : ["alerts_enabled", "alerts_checked_at"];
     const rows = await this.q<{ account_id: string; at: unknown }>(
       `SELECT r.account_id, r.${stamp} AS at FROM mcpx_reports r JOIN mcpx_accounts a ON a.id = r.account_id
-       WHERE a.verified = true AND r.${flag} = true AND (r.${stamp} IS NULL OR r.${stamp} < $1)`,
+       WHERE a.verified = true AND r.${flag} = true AND (r.${stamp} IS NULL OR r.${stamp} < $1) AND NOT ${disabledAccount("r.account_id")}`,
       [before.toISOString()],
     );
     const t = (v: unknown) => (v ? Date.parse(iso(v)!) : 0);
@@ -594,11 +611,28 @@ export class ExternalStore {
     return rows.map((r) => ({ at: iso(r.at)!, who: r.who, tool: r.tool, resource: r.resource, target: r.target, outcome: r.outcome, params: r.params ? JSON.parse(r.params) : null, error: r.error }));
   }
 
+  // ---------- Run locks (Redis: SET NX EX, so a lock always expires) ----------
+  /** A token when the lock was free and is now held for `seconds`; null when another run holds it. */
+  async takeLock(name: string, seconds: number): Promise<string | null> {
+    const token = randomBytes(12).toString("base64url");
+    return (await this.redis.cmd<string | null>(["SET", `mcpx:lock:${name}`, token, "NX", "EX", seconds])) === "OK" ? token : null;
+  }
+
+  /** Frees the lock if this run still holds it. */
+  async releaseLock(name: string, token: string): Promise<void> {
+    const key = `mcpx:lock:${name}`;
+    if ((await this.redis.cmd<string | null>(["GET", key])) === token) await this.redis.cmd(["DEL", key]);
+  }
+
   // ---------- Rate limits (Redis: counters that expire by themselves) ----------
   /** Counts one attempt; true while under `max` attempts in `windowSeconds`. */
   async underLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
-    const n = await this.redis.cmd<number>(["INCR", RK.limit(key)]);
-    if (n === 1) await this.redis.cmd(["EXPIRE", RK.limit(key), windowSeconds]);
+    const k = RK.limit(key);
+    const n = await this.redis.cmd<number>(["INCR", k]);
+    // INCR and EXPIRE are two calls: if the EXPIRE after the first INCR was lost
+    // (a crash or a Redis error), the counter would never expire and lock the key
+    // out for good. Over the limit, make sure it has a lifetime.
+    if (n === 1 || (n > max && (await this.redis.cmd<number>(["TTL", k])) === -1)) await this.redis.cmd(["EXPIRE", k, windowSeconds]);
     return n <= max;
   }
 }

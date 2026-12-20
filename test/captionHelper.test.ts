@@ -185,7 +185,7 @@ describe("caption drafts", () => {
     ]);
     expect(sent!.url).toMatch(/\/v1\/messages/);
     expect(sent!.headers.get("anthropic-beta")).toContain("server-side-fallback-2026-07-01");
-    expect(sent!.body).toMatchObject({ model: "claude-opus-5-5", fallbacks: "default", output_config: { effort: "low", format: { type: "json_schema" } } });
+    expect(sent!.body).toMatchObject({ model: "claude-opus-5-5", max_tokens: 4000, fallbacks: "default", output_config: { effort: "low", format: { type: "json_schema" } } });
     expect(JSON.stringify(sent!.body.messages)).toContain("Winter menu from Friday");
   });
 
@@ -291,6 +291,24 @@ describe("scheduler helpers in the page", () => {
     const over = await run("automation/instagram/scheduler/assist", "POST", form({ assist: "draft", brief: "x" }), drafter);
     expect(over.status).toBe(429);
     expect(over.body).toContain("20 drafts an hour");
+  });
+
+  it("stops all accounts together at the server's daily draft limit, since they share one API key", async () => {
+    const drafter: Drafter = async () => [{ text: "Hi", hashtags: [] }];
+    const before = process.env.CAPTION_DRAFTS_PER_DAY_TOTAL;
+    process.env.CAPTION_DRAFTS_PER_DAY_TOTAL = "2";
+    try {
+      expect((await run("automation/instagram/scheduler/assist", "POST", form({ assist: "draft", brief: "x" }), drafter)).status).toBe(200);
+      account = (await store.createAccount("bob@other.io", { verified: true }))!;
+      await store.setConnection(account.id, "instagram", IG);
+      expect((await run("automation/instagram/scheduler/assist", "POST", form({ assist: "draft", brief: "x" }), drafter)).status).toBe(200);
+      const over = await run("automation/instagram/scheduler/assist", "POST", form({ assist: "draft", brief: "x" }), drafter);
+      expect(over.status).toBe(429);
+      expect(over.body).toContain("limit for this server");
+    } finally {
+      if (before === undefined) delete process.env.CAPTION_DRAFTS_PER_DAY_TOTAL;
+      else process.env.CAPTION_DRAFTS_PER_DAY_TOTAL = before;
+    }
   });
 
   it("shows the drafter's problem in the helper", async () => {

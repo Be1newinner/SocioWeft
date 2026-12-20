@@ -5,7 +5,7 @@ import { newDb as newPgMem } from "pg-mem";
 import { hashPassword, makeSession, SESSION_COOKIE } from "../src/dashboard/auth.js";
 import { handleDashboard, type Form } from "../src/dashboard/handler.js";
 import { SERVICES } from "../src/dashboard/landing.js";
-import { privacyPage } from "../src/dashboard/legal.js";
+import { privacyPage, readContact } from "../src/dashboard/legal.js";
 import { readDashboardConfig, type DashboardConfig } from "../src/external/config.js";
 import type { Mailer } from "../src/external/mail.js";
 import { MemoryRedis } from "../src/external/redis.js";
@@ -36,6 +36,17 @@ describe("markdown", () => {
     expect(r.html).toContain("<blockquote><p>quoted</p></blockquote>");
     expect(r.html).toContain("<pre><code>&lt;raw&gt; &amp; stuff</code></pre>");
     expect(r.headings).toEqual([{ id: "hello-b-there-b", text: "Hello <b>there</b>" }]);
+  });
+
+  it("doesn't link protocol-relative addresses, which lead to another site", () => {
+    for (const bad of ["//evil.example.com/x", "/\\evil.example.com"]) expect(renderMarkdown(`[x](${bad})`).html, bad).not.toContain("href=");
+    expect(renderMarkdown("[ok](/pricing)").html).toContain('href="/pricing"');
+    expect(renderMarkdown("a\u00019\u0001b").html).not.toContain("undefined");
+  });
+
+  it("takes only plain reply addresses from the contact form, so the Reply link can't add recipients", () => {
+    expect(readContact({ message: "Hello there, a question", email: "x?cc=a@evil.io&body=hi@evil.io" }).ok).toBe(false);
+    expect(readContact({ message: "Hello there, a question", email: "ana.b+tag@mail.acme.io" }).ok).toBe(true);
   });
 
   it("leaves snake_case words and attribute quotes alone", () => {
@@ -306,6 +317,39 @@ describe("public site and admin panel", () => {
 
     expect((await post(`/admin/users/${bossId}/disable`, { confirm: "yes" }, cookie)).status).toBe(400);
     expect(await text(get("/admin/log", cookie))).toContain("account disabled");
+  });
+
+  it("refuses a new page at an address that's taken, instead of overwriting it", async () => {
+    const { cookie } = await owner();
+    await post("/admin/pages/save", { new: "1", slug: "press", title: "Press", body: "First text", published: "1", action: "save" }, cookie);
+    const again = await post("/admin/pages/save", { new: "1", slug: "press", title: "Other", body: "Overwritten?", published: "1", action: "save" }, cookie);
+    expect(again.status).toBe(400);
+    expect(await text(get("/pages/press"))).toContain("First text");
+    expect((await post("/admin/pages/save", { new: "1", slug: "new", title: "New", body: "x", published: "1", action: "save" }, cookie)).status).toBe(400);
+  });
+
+  it("refuses every admin action to a signed-in account that isn't an owner", async () => {
+    const { a } = await account("ana@acme.io");
+    const { cookie: theirs } = await account("eve@other.io");
+    await post("/contact", { message: "A message for the owner", email: "visitor@example.com" });
+    const [m] = await new SiteStore(store).messages();
+    expect((await post(`/admin/users/${a.id}/disable`, { confirm: "yes" }, theirs)).status).toBe(404);
+    expect((await post(`/admin/messages/${m.id}/delete`, {}, theirs)).status).toBe(404);
+    expect((await post("/admin/pages/save", { new: "1", slug: "x", title: "X", body: "x", published: "1", action: "save" }, theirs)).status).toBe(404);
+    expect(await new SiteStore(store).disabled(a.id)).toBe(false);
+    expect(await new SiteStore(store).messages()).toHaveLength(1);
+  });
+
+  it("an unconfirmed sign-up with the owner's email never becomes the owner's way in", async () => {
+    // An attacker signs up with the owner's address and a password of their own.
+    await post("/signup", { email: "boss@acme.io", password: "attacker's password!" });
+    const id = (await store.accountIdByEmail("boss@acme.io"))!;
+    const unconfirmed = `${SESSION_COOKIE}=${makeSession(SECRET, id, (await store.account(id))!.sessionVersion)}`;
+    expect((await get("/admin", unconfirmed)).status).not.toBe(200);
+    // The real owner signs in with Google, which confirms the address and drops that password.
+    await store.verifyByProvider(id);
+    expect((await post("/login", { email: "boss@acme.io", password: "attacker's password!" })).headers.get("location")).toBe("/login?e=wrong");
+    expect((await get("/admin", unconfirmed)).status).not.toBe(200);
   });
 
   it("saves site settings that change the public pages", async () => {

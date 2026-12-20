@@ -1,4 +1,5 @@
 import type { FetchLike } from "../gate.js";
+import { publicOnlyFetch } from "./safeFetch.js";
 
 /** Calls to outside services (Google, Bing, IndexNow, the public site). */
 export interface SeoHttp {
@@ -6,7 +7,8 @@ export interface SeoHttp {
   now: () => number;
 }
 
-export const defaultHttp = (): SeoHttp => ({ fetch: (url, init) => fetch(url, init), now: Date.now });
+/** Every request checks that the host (and each redirect) is a public address: the site audit and IndexNow fetch an account's own website. */
+export const defaultHttp = (): SeoHttp => ({ fetch: publicOnlyFetch(), now: Date.now });
 
 /** Removes a secret from text that may be shown back (an error message or URL). */
 export function redact(text: string, ...secrets: (string | undefined)[]): string {

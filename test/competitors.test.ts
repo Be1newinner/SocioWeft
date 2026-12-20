@@ -209,6 +209,48 @@ describe("daily job", () => {
     expect(seen).toHaveLength(1);
   });
 
+  it("keeps skipping an account that hit its hourly limit in later batches of the same run", async () => {
+    const { external, competitors, c } = stores();
+    const a = (await external.createAccount("a@x.com", { verified: true }))!;
+    for (const u of ["busy", "r1", "r2", "r3"]) {
+      await competitors.add(a.id, u);
+      c.tick();
+    }
+    const seen: URL[] = [];
+    const f = fakeGraph({ r1: { followers: 1 }, r2: { followers: 1 }, r3: { followers: 1 } }, seen, { busy: { code: 17, message: "User request limit reached" } });
+    const s = await runDailySnapshots({ external, competitors, meta: null, deadline: Date.now() + 10_000, clientFor: igFor(f), concurrency: 1, batch: 1 });
+    expect(s).toMatchObject({ saved: 0, failed: 4 });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("one account whose connections can't be read doesn't stop the run", async () => {
+    const { external, competitors, c } = stores();
+    const a = (await external.createAccount("a@x.com", { verified: true }))!;
+    const b = (await external.createAccount("b@x.com", { verified: true }))!;
+    await competitors.add(a.id, "r1");
+    c.tick();
+    await competitors.add(b.id, "r2");
+    const realConnections = external.connections.bind(external);
+    external.connections = async (id: string) => {
+      if (id === a.id) throw new Error("database hiccup");
+      return realConnections(id);
+    };
+    const s = await runDailySnapshots({ external, competitors, meta: null, deadline: Date.now() + 10_000, clientFor: igFor(fakeGraph({ r1: { followers: 1 }, r2: { followers: 2 } })) });
+    expect(s).toMatchObject({ checked: 2, saved: 1, failed: 1 });
+    expect((await competitors.list(a.id))[0].lastError).toMatch(/couldn't be read/);
+  });
+
+  it("checks never-tried competitors before ones already tried, so new ones aren't starved", async () => {
+    const { db, external, competitors, c } = stores();
+    const a = (await external.createAccount("a@x.com", { verified: true }))!;
+    await competitors.add(a.id, "old");
+    c.tick();
+    await competitors.add(a.id, "new");
+    // "old" was tried on an earlier day and is due again; "new" was never tried.
+    await db.query(`UPDATE mcpx_competitors SET last_attempt_at = '2000-01-01T00:00:00.000Z' WHERE username = 'old'`);
+    expect((await competitors.due(1))[0]?.username).toBe("new");
+  });
+
   it("leaves the rest for the next run when time runs out", async () => {
     const { external, competitors } = stores();
     const a = (await external.createAccount("a@x.com", { verified: true }))!;

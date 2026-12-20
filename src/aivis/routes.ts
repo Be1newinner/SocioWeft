@@ -112,13 +112,13 @@ export async function handleAiVisibilityRoutes(route: string, method: string, f:
       .map(parseCompetitor)
       .filter((c): c is NonNullable<typeof c> => !!c);
     const capText = (f.monthly_cap ?? "").replace(/[$,\s]/g, "");
-    const cap = capText ? Number(capText) : null;
+    const cap = capText ? Math.round(Number(capText) * 100) / 100 : null;
     const errors = [
       engines.length ? "" : "Pick at least one engine.",
       (EVERY_DAYS as readonly number[]).includes(everyDays) ? "" : "Pick how often.",
       (MARKET_NAMES as readonly string[]).includes(market) ? "" : "Pick a country.",
       competitors.length > MAX_COMPETITORS ? `Up to ${MAX_COMPETITORS} competitors.` : "",
-      cap !== null && !(Number.isFinite(cap) && cap > 0 && cap <= 10_000) ? "The monthly cap is a dollar amount between 0.01 and 10000, or empty for no cap." : "",
+      cap !== null && !(Number.isFinite(cap) && cap >= 0.01 && cap <= 10_000) ? "The monthly cap is a dollar amount between 0.01 and 10000, or empty for no cap." : "",
     ].filter(Boolean);
     if (errors.length) {
       await show({ error: errors.join(" ") }, 400);
