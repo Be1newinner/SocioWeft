@@ -4,6 +4,7 @@
 // needed to set up or check the database by hand.
 import pg from "pg";
 import { SCHEMA } from "../src/external/schema.js";
+import { BIO_SCHEMA } from "../src/linkbio/schema.js";
 
 const url = process.env.EXTERNAL_DATABASE_URL;
 if (!url) {
@@ -12,7 +13,7 @@ if (!url) {
 }
 const client = new pg.Client({ connectionString: url });
 await client.connect();
-for (const sql of SCHEMA) await client.query(sql);
+for (const sql of [...SCHEMA, ...BIO_SCHEMA]) await client.query(sql);
 const { rows } = await client.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'mcpx_%' ORDER BY 1`);
 console.log("Tables:", rows.map((r: { table_name: string }) => r.table_name).join(", "));
 await client.end();

@@ -4,6 +4,7 @@ import { registerDataForSeoMoreTools } from "./dataforseoMoreTools.js";
 import { currentTool, type ExternalGate } from "./gate.js";
 import { registerGoogleTools, type GoogleDeps } from "./googleTools.js";
 import { registerInstagramTools, type InstagramDeps } from "./instagramTools.js";
+import { registerLinkBioTools, type BioDeps } from "./linkbioTools.js";
 import { registerMetaAdsTools } from "./metaAdsTools.js";
 import { defaultSeoDeps, registerSeoTools, type SeoDeps } from "./seoTools.js";
 
@@ -18,6 +19,8 @@ export interface Deps {
   dataforseo?: DataForSeoDeps;
   /** The account's connected Instagram (and Meta Ads, on the same sign-in). Left out, the ig_* and ads_* tools say it isn't connected. */
   instagram?: InstagramDeps;
+  /** This account's link-in-bio page and its counts. Left out, the bio_* tools say it isn't available. */
+  bio?: BioDeps;
 }
 
 const INSTRUCTIONS =
@@ -52,5 +55,6 @@ export function buildServer(deps: Deps): McpServer {
   registerDataForSeoMoreTools(server, deps.gate, dataforseo);
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
+  registerLinkBioTools(server, deps.gate, deps.bio);
   return server;
 }

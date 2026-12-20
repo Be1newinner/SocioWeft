@@ -29,6 +29,8 @@ import {
 } from "./auth.js";
 import { handleAutomation, trackedLink } from "./automation.js";
 import { landingPage } from "./landing.js";
+import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
+import { BioStore } from "../linkbio/store.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
 
@@ -374,6 +376,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   }
   if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
 
+  // Link-in-bio: public pages (/l/<handle>) and counted link clicks (/l/<handle>/<link id>).
+  const bio = new BioStore(store.parts().db);
+  if (await handleBioPublic(req, res, route, query, { store, bio, base, ip })) return;
+
   // Link buttons in automation DMs: count the click, then go to the rule's link.
   if (route.startsWith("r/") && method === "GET") {
     const to = await trackedLink(store, route).catch(() => null);
@@ -583,6 +589,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     await store.deleteAccount(account.id);
     return endSession("/login?n=deleted");
   }
+
+  // Link-in-bio editor and stats (src/linkbio).
+  if (await handleBioEditor({ req, route, method, query, form: f, account, store, bio, base, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
 
   // Automation > Instagram (src/dashboard/automation.ts).
   if (route === "automation" || route.startsWith("automation/")) {

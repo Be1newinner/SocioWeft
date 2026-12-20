@@ -132,6 +132,13 @@ export const SERVICES: Service[] = [
     tools: ["site_audit", "indexnow_submit"],
     access: ["read", "dry"],
   },
+  {
+    name: "Link-in-bio",
+    color: "#8fb3d9",
+    what: "Your own link-in-bio page for Instagram: views, clicks per link and per day, where visitors came from, devices and countries.",
+    tools: ["bio_page", "bio_stats"],
+    access: ["read"],
+  },
 ];
 
 const ACCESS: Record<Access, string> = { read: "Read only", dry: "Dry run first", paid: "Your own balance" };

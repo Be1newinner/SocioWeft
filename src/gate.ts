@@ -24,7 +24,7 @@ export interface GoogleReadEntry {
 
 /** One call to an outside service (PageSpeed, Bing, IndexNow, DataForSEO, Clarity, Instagram) or the site audit. */
 export interface ExternalCallEntry {
-  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity" | "instagram" | "meta-ads";
+  resource: "pagespeed" | "bing" | "indexnow" | "site-audit" | "dataforseo" | "clarity" | "instagram" | "meta-ads" | "link-in-bio";
   /** The page, site or service the call is about. */
   target: string;
   /** The tool's arguments (never the API key, never the answer). */
@@ -68,8 +68,8 @@ export class StoreGate implements ExternalGate {
       throw new GateRefused(message);
     };
     if (!(await this.store.enabled(this.accountId))) await refuse("The external MCP is switched off", "This account's external MCP is switched off on its settings page. Turn it on there to use this tool.");
-    // Instagram and Meta Ads work on the connected Meta sign-in, so they don't need the website.
-    if (this.notReady && resource !== "instagram" && resource !== "meta-ads") await refuse("No website set", this.notReady);
+    // Instagram and Meta Ads work on the connected Meta sign-in, and link-in-bio on the app's own data, so they don't need the website.
+    if (this.notReady && resource !== "instagram" && resource !== "meta-ads" && resource !== "link-in-bio") await refuse("No website set", this.notReady);
     await this.store.log(this.accountId, { who: this.who, tool, resource, target, outcome, params });
   }
 

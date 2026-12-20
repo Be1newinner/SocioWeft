@@ -4,7 +4,7 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 86 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
+uses 88 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
 at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
 the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
@@ -409,6 +409,49 @@ with CSS (`:has()`), so the CSP is unchanged except that the builder page
 adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
 thumbnails.
 
+## Link-in-bio
+
+Each account can make one public page for its Instagram bio, at
+`/l/<handle>`: a picture (any https address), a title, a short bio and its
+links in order. It's edited in the sidebar under **Link-in-bio** (`/links`),
+where the same page shows views, clicks per link and per day, clicks per
+view, and where visitors came from (referring site, device kind, country),
+for the last 7, 30 or 90 days. Claude reads the same through `bio_page` and
+`bio_stats` (read only; behind the account's switch, but no website needed).
+
+- **Handles** are 3 to 30 of a-z, 0-9, dot and underscore, lower-cased, one
+  account each (a unique column, so two accounts can't claim one at once).
+  A few names like `admin` and `shipsar` are reserved. A page stays hidden
+  until **Published** is ticked.
+- **Links** must be `http://` or `https://`, with no user name or password in
+  them (`https://bank.com@evil.example` tricks people), up to 2,000
+  characters; at most 50 per page.
+- **Clicks** go through `/l/<handle>/<link id>`, which counts the click and
+  redirects with a 302 to the address saved for that link. The destination
+  never comes from the request, and the link must belong to that handle's
+  published page and be shown, so the address can't be used as an open
+  redirect. The saved address is checked again before redirecting.
+- **What's counted, and what isn't kept**: each view or click keeps its time,
+  the link, the referring site's host name only (`instagram.com`, never the
+  full URL), the device kind (phone, tablet, computer) and the country code
+  from Vercel's `x-vercel-ip-country` header. No IP address, user agent or
+  cookie is stored. Since a click's own Referer is the bio page itself, the
+  page passes the visitor's source on to each link as `?s=`.
+- **Not counted**: bots and link previews (Instagram's and WhatsApp's
+  crawlers, Googlebot and the like), prefetches, and HEAD requests. Each
+  visitor counts at most 20 views of a page and 10 clicks per link in 10
+  minutes, and a page at most 5,000 events an hour; the visitor's IP is used
+  only, hashed, inside those Redis counters, which expire in minutes. Over a
+  limit the visitor still gets the page or the redirect, just uncounted. If
+  counting fails, the visit isn't held up.
+- The public page has its own CSP: inline styles, and images from any https
+  host for the picture; no scripts. Events older than about 400 days are
+  trimmed.
+
+Tables: `mcpx_bio_pages`, `mcpx_bio_links`, `mcpx_bio_events`
+(`src/linkbio/schema.ts`), created by the app on first use or by
+`pnpm db:migrate`. Deleting an account deletes its page, links and counts.
+
 ## Run locally
 
 ```bash
@@ -433,13 +476,14 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 86 tools |
+| `src/tools.ts` | Builds the server with all 88 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
 | `src/external/accountEnv.ts` | One account's connections → the tools' settings |
 | `src/external/config.ts`, `mail.ts`, `redis.ts` | Env and the Postgres pool, SMTP, Upstash REST client (and an in-memory one) |
 | `src/dashboard/` | The web app: sign-in and Google (`auth.ts`), routes (`handler.ts`), HTML (`pages.ts`) |
+| `src/linkbio/`, `src/linkbioTools.ts` | Link-in-bio: rules, tables, store, public page and editor, routes, and the `bio_*` tools |
 | `src/googleTools.ts`, `src/google/` | Search Console and GA4 |
 | `src/seoTools.ts`, `src/seo/` | PageSpeed, Bing, IndexNow, site audit, Clarity |
 | `src/dataforseoTools.ts`, `src/dataforseoMoreTools.ts`, `src/dataforseo/` | DataForSEO tools and the AI answer check |
