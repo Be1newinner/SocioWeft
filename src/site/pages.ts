@@ -190,8 +190,6 @@ export function aboutPage(c: SiteCtx): string {
       <li><strong>No surprises.</strong> Anything that costs money shows the cost first.</li>
       <li><strong>Honest numbers.</strong> Reports say what they can't measure as well as what they can.</li>
     </ul>
-    <h2>Who we are</h2>
-    <p>${esc(s.siteName)} is made by Shipsar, a web and software studio. Learn more at <a href="https://www.shipsar.com" rel="noopener">shipsar.com</a>.</p>
     <h2>Get in touch</h2>
     <p>Questions, ideas or a partnership? Use the <a href="/contact">contact form</a> and we'll reply by email.</p>
   </div></section>`;

@@ -108,7 +108,7 @@ export async function fetchQueued(http: SeoHttp, creds: { login: string; passwor
 
 export interface BrandCheck {
   domain: string;
-  /** Words that count as a mention, e.g. Shipsar. */
+  /** Words that count as a mention, e.g. SocioWeft. */
   names: string[];
 }
 

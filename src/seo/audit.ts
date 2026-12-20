@@ -2,7 +2,7 @@ import type { SeoConfig } from "./config.js";
 import { readPage, sitemapLocs, type PageFacts } from "./html.js";
 import type { SeoHttp } from "./http.js";
 
-export const AUDIT_USER_AGENT = "ShipsarSiteAudit/1.0 (+https://www.shipsar.com; Shipsar MCP)";
+export const AUDIT_USER_AGENT = "SocioWeftSiteAudit/1.0 (+https://www.shipsar.com; SocioWeft)";
 
 export interface AuditOptions {
   maxPages: number;

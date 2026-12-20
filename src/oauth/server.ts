@@ -31,7 +31,7 @@ export function protectedResourceMetadata(base: string) {
     authorization_servers: [base],
     scopes_supported: [SCOPE],
     bearer_methods_supported: ["header"],
-    resource_name: "Shipsar MCP",
+    resource_name: "SocioWeft",
     resource_documentation: `${base}/about`,
   };
 }
@@ -242,7 +242,7 @@ export async function handleOAuthApi(
     if (!(await store.underLimit(`oauth-token:${ip}`, 120, 60))) return oauthError(res, 429, "slow_down", "Too many requests.");
     const client = await authenticateClient(store, req, f);
     if (!client) {
-      oauthError(res, 401, "invalid_client", "Unknown client or wrong client secret.", { "www-authenticate": 'Basic realm="shipsar-mcp"' });
+      oauthError(res, 401, "invalid_client", "Unknown client or wrong client secret.", { "www-authenticate": 'Basic realm="socioweft"' });
       return true;
     }
     const grant = str(f.grant_type);

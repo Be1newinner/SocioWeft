@@ -176,7 +176,7 @@ function overviewPage(c: AutomationCtx, v: Overview, notice?: string | null, err
   const status = !r
     ? `<div class="step"><h3>Turn on automation for @${esc(v.ig.username)}</h3>
         <p class="note">This finds the Facebook Page linked to @${esc(v.ig.username)}, keeps its Page token (encrypted) to send DMs, and turns on the Page's webhooks. Your Meta login needs the instagram_manage_messages, pages_messaging and pages_manage_metadata permissions; if it fails, reconnect Instagram after adding them.</p>
-        ${v.heldElsewhere ? `<p class="note"><strong>Another Shipsar MCP account runs automation for @${esc(v.ig.username)}.</strong> Turning it on here moves it to this account only if that account no longer has @${esc(v.ig.username)} connected.</p>` : ""}
+        ${v.heldElsewhere ? `<p class="note"><strong>Another SocioWeft account runs automation for @${esc(v.ig.username)}.</strong> Turning it on here moves it to this account only if that account no longer has @${esc(v.ig.username)} connected.</p>` : ""}
         <form method="post" action="${BASE}/setup"><button class="btn primary" type="submit"${v.ig.expired ? " disabled" : ""}>Turn on automation</button></form>${v.ig.expired ? `<p class="note">Instagram's sign-in has expired. <a href="/connect/instagram">Reconnect Instagram</a> first.</p>` : ""}</div>`
     : `<div class="keyline" style="justify-content:space-between">${lamp(r.enabled ? "on" : "warn")}<span><strong>@${esc(r.username)}</strong> · automation ${r.enabled ? "on" : "paused"}${r.subscribedAt ? "" : " · Page webhooks not confirmed"}</span>
         <span class="actions"><form method="post" action="${BASE}/pause"><input type="hidden" name="enabled" value="${r.enabled ? "0" : "1"}"><button class="btn" type="submit">${r.enabled ? "Pause all" : "Resume"}</button></form>
@@ -421,7 +421,7 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
     if (held && held.accountId !== account.id) {
       const theirs = (await store.connections(held.accountId)).instagram;
       takeOver = !theirs?.accounts.some((a) => a.id === ig.igUserId);
-      if (!takeOver) return overview(`Another Shipsar MCP account already runs automation for @${ig.username}. It must turn it off there first.`, 409);
+      if (!takeOver) return overview(`Another SocioWeft account already runs automation for @${ig.username}. It must turn it off there first.`, 409);
     }
     await auto.setRoute(account.id, { igUserId: ig.igUserId, username: ig.username, pageId: page.pageId, pageToken: page.pageToken, subscribed }, takeOver);
     await store.log(account.id, { who: account.email, tool: null, resource: "settings", target: `automation instagram @${ig.username}`, outcome: subscribed ? "applied" : "failed", error: subscribeError, params: { on: true } });

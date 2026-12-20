@@ -45,7 +45,7 @@ export interface DataForSeoDeps {
 
 export const defaultDataForSeoDeps = (): DataForSeoDeps => ({ config: readDataForSeoConfig(), http: defaultHttp() });
 
-/** Read only, and the data comes from outside Shipsar (DataForSEO). */
+/** Read only, and the data comes from outside SocioWeft (DataForSEO). */
 const OUTSIDE_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
 const keyword = z.string().trim().min(1).max(80);
@@ -493,7 +493,7 @@ export function registerDataForSeoTools(server: McpServer, api: ExternalGate, de
         throw new Error(`Live mode takes at most ${LIVE_MAX_PAIRS} prompt × engine pairs per call (this is ${pairs}). Use mode queue, which is also cheaper.`);
       const brand = brandOf(a.domain, a.brand_names);
       const tasks: AiTask[] = engines.flatMap((engine) =>
-        prompts.map((keyword) => ({ engine, keyword, location_code: MARKETS[a.market].location_code, language_code: "en", force_web_search: a.force_web_search, tag: "shipsar-mcp" })),
+        prompts.map((keyword) => ({ engine, keyword, location_code: MARKETS[a.market].location_code, language_code: "en", force_web_search: a.force_web_search, tag: "socioweft" })),
       );
       const params = { ...a, prompts, engines };
       const target = prompts.slice(0, 3).join(" | ");

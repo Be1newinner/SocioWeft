@@ -321,7 +321,7 @@ describe("ai_answer_check and ai_answer_results", () => {
     const posts = dfs(calls);
     expect(posts.map((c) => c.url.pathname).sort()).toEqual(["/v3/ai_optimization/chat_gpt/llm_scraper/task_post", "/v3/ai_optimization/gemini/llm_scraper/task_post"]);
     const gpt = posts.find((c) => c.url.pathname.includes("chat_gpt"))!;
-    expect(gpt.body).toEqual(prompts.map((keyword) => ({ keyword, location_code: 2356, language_code: "en", force_web_search: true, tag: "shipsar-mcp" })));
+    expect(gpt.body).toEqual(prompts.map((keyword) => ({ keyword, location_code: 2356, language_code: "en", force_web_search: true, tag: "socioweft" })));
     expect(posts.find((c) => c.url.pathname.includes("gemini"))!.body[0]).not.toHaveProperty("force_web_search");
     expect(q).toMatchObject({ mode: "queue", queued: 4, cost_usd: 0.0048 });
     expect(q.tasks[0]).toMatchObject({ engine: "chatgpt", prompt: prompts[0] });

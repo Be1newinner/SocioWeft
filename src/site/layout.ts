@@ -86,7 +86,7 @@ export function siteShell(c: SiteCtx, o: ShellOpts): string {
     <div class="s-cols">
       ${col("Product", [["/features", "Features"], ["/pricing", "Pricing"], ["/#how", "How it works"], [c.signedIn ? "/" : "/signup", c.signedIn ? "Dashboard" : "Create an account"]])}
       ${col("Resources", [["/docs/mcp", "MCP docs"], ["/blog", "Blog"], ["/blog/rss.xml", "RSS feed"], ["/llms.txt", "llms.txt"], ["/sitemap.xml", "Sitemap"]])}
-      ${col("Company", [["/about", "About"], ["/contact", "Contact"], ["https://www.shipsar.com", "shipsar.com"]])}
+      ${col("Company", [["/about", "About"], ["/contact", "Contact"]])}
       ${col("Legal", [["/privacy", "Privacy policy"], ["/terms", "Terms of service"], ["/data-deletion", "Data deletion"]])}
     </div>
     <p class="s-copy">© ${new Date().getFullYear()} ${esc(s.siteName)}. Instagram, Google, Bing and Claude are trademarks of their owners; this site isn't affiliated with them.</p>

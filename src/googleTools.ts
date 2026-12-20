@@ -16,7 +16,7 @@ export interface GoogleDeps {
   oauthClient?: GoogleClient;
 }
 
-/** Read only, and the data comes from outside Shipsar (Google). */
+/** Read only, and the data comes from outside SocioWeft (Google). */
 const GOOGLE_READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
 const fieldName = z.string().regex(/^[A-Za-z0-9_:]{1,100}$/, "A GA4 API name such as pagePath, sessionSource or customEvent:form_name");

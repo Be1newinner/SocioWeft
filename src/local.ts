@@ -70,4 +70,4 @@ createServer(async (req, res) => {
   }
   const d = deps();
   await handleDashboard(req, res, form, { store: d.store, config: d.config, mailer: d.mailer });
-}).listen(port, "127.0.0.1", () => console.log(`Shipsar external MCP: http://127.0.0.1:${port}/ (settings) and http://127.0.0.1:${port}/mcp`));
+}).listen(port, "127.0.0.1", () => console.log(`SocioWeft: http://127.0.0.1:${port}/ (settings) and http://127.0.0.1:${port}/mcp`));

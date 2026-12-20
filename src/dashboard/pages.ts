@@ -261,12 +261,12 @@ const ICON_ERR = `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="t
 
 export const alert = (kind: "error" | "ok", text: string | null | undefined) =>
   text ? `<div class="alert ${kind}" role="${kind === "error" ? "alert" : "status"}">${kind === "error" ? ICON_ERR : ICON_OK}<span>${esc(text)}</span></div>` : "";
-export const APP = "Shipsar external MCP";
+export const APP = "SocioWeft";
 
 export const brand = (href = "/") =>
-  `<a class="brand" href="${href}"><img src="${LOGO_MARK}" alt="" width="37" height="26"><b>Shipsar MCP</b><span>for Claude</span></a>`;
+  `<a class="brand" href="${href}"><img src="${LOGO_MARK}" alt="" width="37" height="26"><b>SocioWeft</b><span>for Claude</span></a>`;
 
-/** The sign-in pages' picture: the services wired into Shipsar MCP, and on into Claude. */
+/** The sign-in pages' picture: the services wired into SocioWeft, and on into Claude. */
 const DIAGRAM = (() => {
   const sources = ["Search Console", "Analytics", "Bing Webmaster", "Clarity", "DataForSEO", "PageSpeed", "Instagram"];
   const colors = ["#f7931e", "#e92d6c", "#9d8cff", "#ef6a4c", "#f5c451", "#8fb3d9", "#d6249f"];
@@ -278,7 +278,7 @@ const DIAGRAM = (() => {
       return `<path d="M151 ${mid} C192 ${mid} 192 ${hubY} 226 ${hubY}" fill="none" stroke="${colors[i]}" stroke-width="2" stroke-linecap="round"/><rect x="0.5" y="${y}" width="150" height="32" rx="8" fill="#ffffff" fill-opacity=".05" stroke="#ffffff" stroke-opacity=".18"/><circle cx="16" cy="${mid}" r="4" fill="${colors[i]}"/><text x="29" y="${mid + 4}">${s}</text>`;
     })
     .join("");
-  return `<div class="diagram"><svg viewBox="0 0 442 326" role="img" aria-label="Search Console, Analytics, Bing Webmaster, Clarity, DataForSEO, PageSpeed and Instagram connect to Shipsar MCP, which Claude reads with your token">${rows}<rect x="226" y="${hubY - 36}" width="110" height="72" rx="12" fill="#f6f3ee"/><image href="${LOGO_MARK}" x="265" y="${hubY - 26}" width="32" height="22"/><text x="281" y="${hubY + 20}" text-anchor="middle" style="fill:#14213d;font-weight:800">Shipsar MCP</text><path d="M336 ${hubY} L370 ${hubY}" stroke="#ef6a4c" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/><text x="353" y="${hubY - 10}" text-anchor="middle" class="s">token</text><rect x="370" y="${hubY - 22}" width="72" height="44" rx="22" fill="#ef6a4c"/><text x="406" y="${hubY + 4}" text-anchor="middle" style="fill:#14213d;font-weight:800">Claude</text></svg></div>`;
+  return `<div class="diagram"><svg viewBox="0 0 442 326" role="img" aria-label="Search Console, Analytics, Bing Webmaster, Clarity, DataForSEO, PageSpeed and Instagram connect to SocioWeft, which Claude reads with your token">${rows}<rect x="226" y="${hubY - 36}" width="110" height="72" rx="12" fill="#f6f3ee"/><image href="${LOGO_MARK}" x="265" y="${hubY - 26}" width="32" height="22"/><text x="281" y="${hubY + 20}" text-anchor="middle" style="fill:#14213d;font-weight:800">SocioWeft</text><path d="M336 ${hubY} L370 ${hubY}" stroke="#ef6a4c" stroke-width="2.5" stroke-dasharray="2 5" stroke-linecap="round"/><text x="353" y="${hubY - 10}" text-anchor="middle" class="s">token</text><rect x="370" y="${hubY - 22}" width="72" height="44" rx="22" fill="#ef6a4c"/><text x="406" y="${hubY + 4}" text-anchor="middle" style="fill:#14213d;font-weight:800">Claude</text></svg></div>`;
 })();
 
 function authShell(title: string, inner: string): string {
@@ -396,7 +396,7 @@ export function consentPage(v: ConsentView): string {
     .join("");
   return authShell(
     "Allow access",
-    `<div><h2>Allow ${esc(v.clientName)}?</h2><p class="soft" style="margin-top:8px">It wants to use ${v.workspaceName ? `the Shipsar MCP tools of the client <strong>${esc(v.workspaceName)}</strong>, approved by` : "your Shipsar MCP tools as"} <strong>${esc(v.account.email)}</strong>, then return to <span class="mono">${esc(where)}</span>.</p></div>
+    `<div><h2>Allow ${esc(v.clientName)}?</h2><p class="soft" style="margin-top:8px">It wants to use ${v.workspaceName ? `the SocioWeft tools of the client <strong>${esc(v.workspaceName)}</strong>, approved by` : "your SocioWeft tools as"} <strong>${esc(v.account.email)}</strong>, then return to <span class="mono">${esc(where)}</span>.</p></div>
     <div class="keyline small" style="display:grid;gap:6px"><span>It can use the tools for the services you've connected, under your switch and activity log.</span><span>It never sees your keys or password. You can disconnect it any time under Connected apps.</span></div>
     ${v.enabled ? "" : `<div class="alert error" role="alert"><span>MCP access is switched off on your account. The app can connect, but every tool call is refused until you turn access on.</span></div>`}
     <form method="post" action="/authorize">${hidden}<input type="hidden" name="decision" value="allow"><button class="btn primary block" type="submit">Allow</button></form>
@@ -608,7 +608,7 @@ export function homePage(v: HomeView): string {
     ? `<div class="fresh" role="status"><p><strong>Copy the token for ${esc(v.newToken.name)} now.</strong> It isn't shown again; only a hash is kept.</p>
         <input readonly value="${esc(v.newToken.token)}" aria-label="New token">
         <p class="small soft">Send it in a header, never in a URL. Claude Code:</p>
-        <div class="keyline small"><span class="mono">claude mcp add --transport http shipsar ${esc(v.mcpUrl)} --header "Authorization: Bearer ${esc(v.newToken.token)}"</span></div></div>`
+        <div class="keyline small"><span class="mono">claude mcp add --transport http socioweft ${esc(v.mcpUrl)} --header "Authorization: Bearer ${esc(v.newToken.token)}"</span></div></div>`
     : "";
   const apps = v.apps ?? [];
   const appRows = apps.length
@@ -629,7 +629,7 @@ export function homePage(v: HomeView): string {
     : `<div class="empty">No tokens. You only need one for Claude Code or scripts.</div>`;
   const tokensSection = `<section class="panel" id="tokens"><header><h2>Connect Claude</h2><p>Claude signs in with OAuth: no token to copy. Approve each app once; disconnect it any time.</p></header>
       <div class="body"><div class="keyline small"><span class="soft">Connector URL</span><span class="mono">${esc(v.mcpUrl)}</span></div>
-      <p class="small soft">Claude: Settings &gt; Connectors &gt; Add custom connector, paste the URL, then press Connect and allow it here. Claude Code: <span class="mono">claude mcp add --transport http shipsar ${esc(v.mcpUrl)}</span>, then <span class="mono">/mcp</span> to sign in.</p>
+      <p class="small soft">Claude: Settings &gt; Connectors &gt; Add custom connector, paste the URL, then press Connect and allow it here. Claude Code: <span class="mono">claude mcp add --transport http socioweft ${esc(v.mcpUrl)}</span>, then <span class="mono">/mcp</span> to sign in.</p>
       <h3 style="margin-top:6px">Connected apps</h3>${appRows}
       <h3 style="margin-top:10px">Header tokens <span class="soft small" style="font-weight:500">for scripts and Claude Code without OAuth</span></h3>
       ${v.allowUrlTokens !== false && v.tokens.some((t) => !t.revokedAt) ? `<div class="alert error" role="alert" style="margin:0"><span>Putting a token in the URL (<span class="mono">?key=</span>) still works but is unsafe: URLs end up in logs. Switch those connectors to OAuth, then revoke the token.</span></div>` : ""}
@@ -756,6 +756,6 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
       <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
       <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}`,
     main: o.main,
-    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
+    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What SocioWeft does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
   });
 }

@@ -1,8 +1,8 @@
 {
-  "name": "shipsar-mcp-server",
+  "name": "socioweft",
   "version": "0.1.0",
   "private": true,
-  "description": "Shipsar external MCP: a sign-up web app where each account connects its own Search Console, GA4, Bing, Clarity, DataForSEO and PageSpeed, and uses them in Claude through its own MCP tokens. Separate from the admin panel.",
+  "description": "SocioWeft: a sign-up web app where each account connects its own Search Console, GA4, Bing, Clarity, DataForSEO and PageSpeed, and uses them in Claude through its own MCP tokens. Separate from the admin panel.",
   "type": "module",
   "engines": {
     "node": "22.x"

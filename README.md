@@ -1,4 +1,4 @@
-# Shipsar external MCP
+# SocioWeft
 
 A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
@@ -120,7 +120,7 @@ MCP.
      API** and the **Google Analytics Admin API** (for `ga_list_properties` and
      `ga_property_details`) in the project. All are read with the same
      `analytics.readonly` and `webmasters.readonly` scopes.
-   - OAuth consent screen: External, app name `Shipsar MCP`, support email,
+   - OAuth consent screen: External, app name `SocioWeft`, support email,
      your privacy policy and terms URLs, scopes `openid`, `email`,
      `webmasters.readonly`, `analytics.readonly`. Publish it. The two read-only
      scopes are "sensitive": until Google verifies the app, people see an
@@ -277,7 +277,7 @@ connections to the bucket's address only.
    `https://<app address>/mcp?key=YOUR_TOKEN`. In Claude Code:
 
    ```bash
-   claude mcp add --transport http shipsar-external https://<app address>/mcp --header "Authorization: Bearer YOUR_TOKEN"
+   claude mcp add --transport http socioweft https://<app address>/mcp --header "Authorization: Bearer YOUR_TOKEN"
    ```
 
 ## Post scheduler and inbox (Automation > Instagram)

@@ -318,7 +318,7 @@ export class PdfDoc {
     add("PAGES");
     add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-    add(`<< /Title <${Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(this.title, "utf16le").swap16()]).toString("hex")}> /Producer (Shipsar MCP) >>`);
+    add(`<< /Title <${Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(this.title, "utf16le").swap16()]).toString("hex")}> /Producer (SocioWeft) >>`);
     const imageObj = new Map<number, number>();
     this.imgs.forEach((img, i) => {
       const cs = img.components === 1 ? "/DeviceGray" : "/DeviceRGB";

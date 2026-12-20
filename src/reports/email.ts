@@ -72,6 +72,6 @@ export function alertEmail(site: string, alerts: Alert[], dashboardUrl: string |
 }
 
 function footer(dashboardUrl: string | null, what: string): string[] {
-  const where = dashboardUrl ? `${dashboardUrl}/settings#reports` : "Settings on your Shipsar MCP account";
+  const where = dashboardUrl ? `${dashboardUrl}/settings#reports` : "Settings on your SocioWeft account";
   return [`To switch off ${what}, open Reports & alerts at ${where}.`];
 }
