@@ -409,6 +409,40 @@ with CSS (`:has()`), so the CSP is unchanged except that the builder page
 adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
 thumbnails.
 
+## Post conversions (Reports > Post conversions)
+
+Which Instagram posts, DM automations and bio links led to visits, key
+events and revenue in the account's GA4 property (read only, the same
+Google connection). It works from UTM tags, one convention everywhere
+(`src/attribution/utm.ts`):
+
+| Tag | Value |
+|---|---|
+| `utm_source` | `instagram` |
+| `utm_medium` | `dm`, `bio`, `story` or `social` |
+| `utm_campaign` | `post_<media id>` when the link belongs to one post, else `sw_<medium>` |
+| `utm_content` | `rule_<id>` (a DM automation), `link_<id>` (a bio link) or a short label |
+
+Link buttons in DM automations get these tags when the DM is sent; a link
+the user already tagged with any `utm_` parameter stays as it is. A rule
+for exactly one post (or "next post", once bound) credits that post. The
+page also makes tracked links for story stickers and other places.
+
+The report reads GA4 sessions whose source is Instagram (`instagram`,
+`l.instagram.com`, `ig`…), by `sessionSource/Medium/CampaignName/ManualAdContent`
+(or the `firstUser…` versions), with sessions, users, engaged sessions, key
+events (all, or one such as `purchase`), transactions and revenue, then joins
+the posts (caption, link, thumbnail) and reach for the top posts.
+
+| Tool | What it does |
+|---|---|
+| `ig_conversions` | The report: totals (tagged, tagged by hand, untagged), by post, by DM automation or bio link, by medium |
+| `utm_link` | Adds the tags to a link, tied to a post if given; no outside call |
+
+What it can't show: visits from untagged links can't be traced to a post;
+purchases finished later in another browser than Instagram's in-app browser
+usually count as direct; revenue needs GA4 ecommerce purchase events.
+
 ## Run locally
 
 ```bash

@@ -253,7 +253,8 @@ describe("engine", () => {
     const url = new URL(link.buttons[0].url);
     expect(url.origin).toBe("https://app.example.com");
     const token = url.pathname.split("/r/")[1];
-    expect(await auto.click(token)).toBe("https://acme.io/ebook");
+    // The destination carries UTM tags for the post-to-conversion report (rule for all posts: campaign sw_dm).
+    expect(await auto.click(token)).toBe(`https://acme.io/ebook?utm_source=instagram&utm_medium=dm&utm_campaign=sw_dm&utm_content=${r.id}`);
     expect(await auto.click("not-a-real-token")).toBeNull();
 
     clock += 31 * 60_000;

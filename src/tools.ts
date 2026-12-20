@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { registerAttributionTools } from "./attributionTools.js";
 import { defaultDataForSeoDeps, registerDataForSeoTools, type DataForSeoDeps } from "./dataforseoTools.js";
 import { registerDataForSeoMoreTools } from "./dataforseoMoreTools.js";
 import { currentTool, type ExternalGate } from "./gate.js";
@@ -34,7 +35,8 @@ const INSTRUCTIONS =
   "(publicly, or in someone's Direct messages) and default to dry_run: true; show the user exactly what would happen and send dry_run: false only once they agree. " +
   "The ads_* tools use the same Meta sign-in for Meta (Facebook and Instagram) ads: ads_accounts, ads_campaigns, ads_adsets, ads_ads, ads_insights, ads_audiences, ads_targeting_search and ads_preview only read. " +
   "ads_create_campaign, ads_create_adset, ads_create_ad, ads_update and ads_set_status default to dry_run: true; new campaigns, ad sets and ads are always created paused. " +
-  "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise).";
+  "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise). " +
+  "ig_conversions reads GA4 (read only) for the visits, key events and revenue that Instagram posts, DM automations and bio links led to, by their UTM tags; utm_link adds those tags to a link and makes no outside call.";
 
 /** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram and Meta Ads. */
 export function buildServer(deps: Deps): McpServer {
@@ -52,5 +54,6 @@ export function buildServer(deps: Deps): McpServer {
   registerDataForSeoMoreTools(server, deps.gate, dataforseo);
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
+  registerAttributionTools(server, deps.gate, deps.google, deps.instagram ?? {});
   return server;
 }
