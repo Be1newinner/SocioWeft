@@ -1,6 +1,7 @@
 import { MARKET_NAMES } from "../dataforseo/client.js";
 import type { Account, Connections, GrantRow, LogEntry, TokenRow } from "../external/store.js";
 import type { WorkspaceBadge } from "../workspaces/store.js";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { LOGO_MARK } from "./brand.js";
 import { reportsSection, type ReportsView } from "./reports.js";
 
@@ -201,19 +202,30 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .diagram text{font:600 12px var(--font);fill:#f6f3ee}
 .diagram .s{fill:#b4bdd0;font-weight:500;font-size:11px}
 
-/* App shell: top bar, sidebar, page (signed in) */
+/* App shell: top bar, sidebar, page (signed in). The sidebar is a menu you
+   open on phones (a checkbox, no script) and can be shrunk to icons on wider
+   screens (a form that saves the choice in a cookie). */
 .topbar .mast-top{max-width:none;padding-left:20px;padding-right:20px}
 .wsswitch{display:flex;gap:6px;align-items:center;margin-left:auto;min-width:0}.wsswitch select{width:auto;max-width:34vw;min-height:36px;padding:6px 10px;background:var(--mast-2);color:var(--mast-fg);border-color:var(--mast-line)}.wsswitch .btn{min-height:36px;padding:6px 12px}
-.shell{display:grid;grid-template-columns:minmax(0,1fr);min-height:calc(100vh - 71px)}
-.sidenav{background:var(--surface);border-bottom:1px solid var(--line);padding:8px 12px;display:flex;gap:4px;overflow-x:auto;align-items:center}
-.sidenav a{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none;font-size:14px;font-weight:600;white-space:nowrap;min-height:40px}
-.sidenav a:hover{background:var(--sand)}
+.navtoggle{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
+.menu-btn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;border:1px solid var(--mast-line);border-radius:var(--r-sm);padding:8px 12px;min-height:40px;font-size:14px;font-weight:600;color:var(--mast-fg)}
+.navtoggle:focus-visible+.shell .sidenav,.menu-btn:focus-visible{outline:2px solid var(--coral)}
+.mast-top .left{display:flex;align-items:center;gap:12px;min-width:0}
+.mast-top .right{display:flex;align-items:center;gap:12px;min-width:0}
+.app{display:flex;flex-direction:column;min-height:100vh}
+.app>.topbar{flex:none}
+.shell{display:grid;grid-template-columns:minmax(0,1fr);flex:1 0 auto}
+.sidenav{background:var(--surface);border-bottom:1px solid var(--line);padding:10px 12px;display:none;flex-direction:column;gap:2px}
+.navtoggle:checked+.shell .sidenav{display:flex}
+.sidenav a,.sidenav button.navbtn{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none;font:inherit;font-size:14px;font-weight:600;white-space:nowrap;min-height:40px;background:none;border:0;width:100%;cursor:pointer;text-align:left}
+.sidenav a:hover,.sidenav button.navbtn:hover{background:var(--sand)}
 .sidenav a[aria-current=page]{background:color-mix(in srgb,var(--coral) 14%,var(--surface));color:var(--ink);box-shadow:inset 3px 0 0 var(--coral)}
 .sidenav svg{flex:none;color:var(--ink-soft)}
-.sidenav .group{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);padding:0 12px;white-space:nowrap}
-.sidenav .sub{padding-left:12px}
+.sidenav .group{font-size:11.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);padding:14px 12px 6px;white-space:nowrap}
+.sidenav .sub{padding-left:24px}
+.sidenav form.collapse{display:none;margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
 .main{min-width:0;padding:24px 20px 80px}
-.main .wrap{max-width:1080px;padding:0}
+.main .wrap{max-width:1180px;padding:0}
 .main .work{padding-top:8px}
 .heroband{border-radius:var(--r-lg);border:1px solid var(--mast-line);margin-bottom:28px}
 .heroband .hero{padding:24px}
@@ -221,10 +233,20 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .pagehead h1{font-size:clamp(26px,3.6vw,34px)}
 .pagehead p{color:var(--ink-soft);margin-top:6px;max-width:62ch}
 @media (min-width:880px){
+  .menu-btn{display:none}
   .shell{grid-template-columns:232px minmax(0,1fr)}
-  .sidenav{flex-direction:column;align-items:stretch;gap:2px;border-bottom:0;border-right:1px solid var(--line);padding:20px 12px;overflow:visible}
-  .sidenav .group{padding:18px 12px 6px}
-  .sidenav .sub{padding-left:24px}
+  /* The top bar stays put; the sidebar and the page scroll on their own. */
+  .app{height:100vh;height:100dvh;overflow:hidden}
+  .app>.shell{flex:1 1 auto;min-height:0}
+  .sidenav,.navtoggle:checked+.shell .sidenav{display:flex;border-bottom:0;border-right:1px solid var(--line);padding:20px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+  .app .main{overflow-y:auto;min-height:0;scroll-padding-top:16px}
+  .sidenav form.collapse{display:block}
+  .shell.mini{grid-template-columns:68px minmax(0,1fr)}
+  .shell.mini .sidenav{padding:20px 8px}
+  .shell.mini .sidenav a,.shell.mini .sidenav button.navbtn{justify-content:center;padding:10px 0}
+  .shell.mini .sidenav a span,.shell.mini .sidenav button.navbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .shell.mini .sidenav .group{font-size:0;padding:10px 0 4px;border-top:1px solid var(--line);margin-top:8px}
+  .shell.mini .sidenav .sub{padding-left:0}
   .main{padding:32px 40px 80px}
   .heroband .hero{padding:32px 36px}
 }
@@ -403,8 +425,10 @@ export interface HomeView {
   reports?: ReportsView;
   notice?: string | null;
   error?: string | null;
-  /** Which page of the signed-in app (sidebar): dashboard (default), mcp or settings. */
+  /** Which page of the signed-in app (sidebar): dashboard (default), mcp, settings or activity. */
   view?: HomeTab;
+  /** The Dashboard's charts (src/insights/views.ts), rendered by the handler. */
+  overview?: string;
 }
 
 const OUTCOME_TAG: Record<string, string> = {
@@ -563,26 +587,11 @@ export function homePage(v: HomeView): string {
   const live = keyed.filter((s) => s.lamp === "on").length;
   const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
 
-  const board = `<nav class="board" aria-labelledby="board-title"><h2 id="board-title">Your setup</h2><ul>
-      <li><a href="/settings#site">${lamp(site ? "on" : "off")}<span>Website<small>${site ? esc(site.url.replace(/^https?:\/\//, "")) : "Not set"}</small></span></a></li>
-      ${list
-        .map((s) => `<li><a href="/settings#c-${s.id}">${lamp(s.lamp)}<span>${esc(s.short)}<small>${esc(s.label)}</small></span></a></li>`)
-        .join("")}
-    </ul><p class="count"><span><b>${live}</b> of ${keyed.length} services connected</span><span><b>${(v.apps ?? []).length + activeTokens}</b> connected ${(v.apps ?? []).length + activeTokens === 1 ? "app" : "apps"}</span></p></nav>`;
-
-  const hero = `<div class="hero" id="access"><div>
-      <p class="state">${lamp(a.enabled ? "on" : "off")}MCP access is ${a.enabled ? "on" : "off"}</p>
-      <h1>${a.enabled ? "Claude can use your tools." : "Your tools are switched off."}</h1>
-      <p>${a.enabled ? "Your connectors can use the tools." : "Every tool call is refused and logged as blocked."} Last changed ${esc(when(a.enabledAt))}.</p>
-      <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><input type="hidden" name="back" value="${view}"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form>
-    </div>${board}</div>`;
-
-
   const steps: [string, string, boolean][] = [
     ["/settings#site", "Set your website", Boolean(site)],
     ["/settings#connections", "Connect a service", live > 0],
     ["/mcp-access#tokens", "Connect Claude", activeTokens > 0 || (v.apps ?? []).length > 0],
-    ["/#access", "Turn access on", a.enabled],
+    ["/mcp-access#access", "Turn access on", a.enabled],
   ];
   const stepsBox = steps.every(([, , done]) => done)
     ? ""
@@ -650,29 +659,34 @@ export function homePage(v: HomeView): string {
       <form method="post" action="/switch"><input type="hidden" name="enabled" value="${a.enabled ? "0" : "1"}"><input type="hidden" name="back" value="mcp"><button class="btn${a.enabled ? "" : " primary"}" type="submit">${a.enabled ? "Turn access off" : "Turn access on"}</button></form></div></section>`;
 
   const heads: Record<HomeTab, [string, string]> = {
-    dashboard: ["Dashboard", "Your setup at a glance, and what your connectors did lately."],
+    dashboard: ["Dashboard", "Your top numbers at a glance. Open Reports for the details."],
+    activity: ["Activity", "What Claude, your connectors and this app did on your account, newest first."],
     mcp: ["MCP", "Connect Claude and other apps to your tools, and switch access on or off."],
     settings: ["Settings", "Your website, the services the tools use, and your account."],
   };
-  const head = view === "dashboard" ? "" : `<div class="pagehead"><div><h1>${heads[view][0]}</h1><p>${heads[view][1]}</p></div></div>`;
+  const head = `<div class="pagehead"><div><h1>${heads[view][0]}</h1><p>${heads[view][1]}</p></div>${view === "dashboard" ? `<a class="btn" href="/reports">Open reports</a>` : ""}</div>`;
   const content =
     view === "mcp"
       ? `${accessPanel}${tokensSection}`
       : view === "settings"
         ? `${websiteSection}${connectionsSection(list)}${v.reports ? reportsSection(v.reports) : ""}${accountSection}`
-        : `<div class="mast heroband">${hero}</div>${stepsBox}${logSection}`;
+        : view === "activity"
+          ? logSection
+          : `${stepsBox}${v.overview ?? ""}`;
   return appShell({
     account: a,
     active: view,
-    title: view === "dashboard" ? APP : `${heads[view][0]} · ${APP}`,
+    title: `${heads[view][0]} · ${APP}`,
     main: `${head}${alert("ok", v.notice)}${alert("error", v.error)}<div class="work">${content}</div>`,
   });
 }
 
-export type HomeTab = "dashboard" | "mcp" | "settings";
-export type NavItem = HomeTab | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions" | "ai-visibility" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
+export type HomeTab = "dashboard" | "mcp" | "settings" | "activity";
+export type NavItem = HomeTab | "reports" | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions" | "ai-visibility" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
 
 const NAV_ICON: Record<NavItem, string> = {
+  reports: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 15.5h14M4 13V9.5M8 13V5M12 13V8M16 13V3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  activity: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 9h3l2-5 4 10 2-5h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   mcp: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2v4M12 2v4M4 6h10v3a5 5 0 0 1-10 0zM9 14v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   settings: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
@@ -697,21 +711,48 @@ function workspaceSwitcher(w: WorkspaceBadge | undefined): string {
     .join("")}</select><button class="btn" type="submit">Switch</button></form>`;
 }
 
-/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, clients, Growth, Automation, Insights) and the page. */
+
+/** An icon with its label as a hover tooltip, for the narrow sidebar where the text is hidden. */
+export const navIcon = (svg: string, label: string) => svg.replace(/^<svg([^>]*)>/, `<svg$1><title>${esc(label)}</title>`);
+
+/** Per request: whether this browser asked for the narrow (icons only) sidebar. The dashboard handler sets it from a cookie. */
+export const shellPrefs = new AsyncLocalStorage<{ navCollapsed: boolean }>();
+export const NAV_COOKIE = "sw_nav";
+
+const ICON_MENU = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 5h12M3 9h12M3 13h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>`;
+const ICON_SHRINK = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 4l-5 5 5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_GROW = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M7 4l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+/**
+ * The frame every signed-in page shares (the app and the admin panel): top
+ * bar, a sidebar that opens as a menu on phones and shrinks to icons on wider
+ * screens, and the page. `nav` is the sidebar's links (trusted HTML).
+ */
+export function shellFrame(o: { title: string; nav: string; main: string; topRight: string; brandHref?: string; foot?: string }): string {
+  const mini = shellPrefs.getStore()?.navCollapsed === true;
+  return page(
+    o.title,
+    `<div class="app"><header class="mast topbar"><div class="mast-top"><div class="left"><label class="menu-btn" for="nav-open">${ICON_MENU}<span>Menu</span></label>${brand(o.brandHref ?? "/")}</div><div class="right">${o.topRight}</div></div></header>
+    <input type="checkbox" id="nav-open" class="navtoggle" aria-label="Show the menu"><div class="shell${mini ? " mini" : ""}"><nav class="sidenav" aria-label="Main">${o.nav}
+      <form method="post" action="/ui/sidebar" class="collapse"><input type="hidden" name="nav" value="${mini ? "full" : "min"}"><button class="navbtn" type="submit" title="${mini ? "Show labels" : "Show icons only"}">${mini ? ICON_GROW : ICON_SHRINK}<span>${mini ? "Expand" : "Collapse"}</span></button></form></nav>
+    <main class="main" id="main"><div class="wrap">${o.main}${o.foot ?? ""}</div></main></div></div>`,
+  );
+}
+
+/** The signed-in layout: top bar, sidebar (Dashboard, Reports, Activity, MCP, Settings, clients, Growth, Automation, Insights) and the page. */
 export function appShell(o: { account: Account; active: NavItem; title: string; main: string }): string {
   // The workspace in use, when the dashboard passed one (src/workspaces): individuals see no agency items.
   const ws = (o.account as Account & { workspace?: WorkspaceBadge }).workspace;
   const item = (id: NavItem, href: string, label: string, cls = "") =>
-    `<a href="${href}"${cls ? ` class="${cls}"` : ""}${o.active === id ? ` aria-current="page"` : ""}>${NAV_ICON[id]}<span>${label}</span></a>`;
-  return page(
-    o.title,
-    `<header class="mast topbar"><div class="mast-top">${brand()}
-      ${workspaceSwitcher(ws)}<form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
-    <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${ws?.kind === "agency" ? item("workspaces", "/agency", "Clients &amp; team") : ws?.onTeam ? item("workspaces", "/agency", "Your clients") : ""}
+    `<a href="${href}"${cls ? ` class="${cls}"` : ""}${o.active === id ? ` aria-current="page"` : ""}>${navIcon(NAV_ICON[id], label.replace(/&amp;/g, "&"))}<span>${label}</span></a>`;
+  return shellFrame({
+    title: o.title,
+    topRight: `${workspaceSwitcher(ws)}<form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form>`,
+    nav: `${item("dashboard", "/", "Dashboard")}${item("reports", "/reports", "Reports")}${item("activity", "/activity", "Activity")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${ws?.kind === "agency" ? item("workspaces", "/agency", "Clients &amp; team") : ws?.onTeam ? item("workspaces", "/agency", "Your clients") : ""}
       <span class="group" id="nav-growth">Growth</span>${item("link-in-bio", "/links", "Link-in-bio", "sub")}${item("ranks", "/ranks", "Rank tracker", "sub")}${item("business", "/business", "Business Profile", "sub")}${item("client-reports", "/reports/client", "Client reports", "sub")}
       <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
-      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}</nav>
-    <main class="main"><div class="wrap">${o.main}
-      <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
-  );
+      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}`,
+    main: o.main,
+    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
+  });
 }

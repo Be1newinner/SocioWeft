@@ -1,4 +1,4 @@
-import { alert, brand, esc, page, when } from "../../dashboard/pages.js";
+import { alert, esc, navIcon, shellFrame, when } from "../../dashboard/pages.js";
 import type { Account } from "../../external/store.js";
 import { renderMarkdown } from "../markdown.js";
 import { isLive, SETTING_LIMITS, type AccountRowView, type AdminLogEntry, type Message, type Post, type SitePage, type SiteSettings } from "../store.js";
@@ -23,8 +23,8 @@ const ICONS: Record<AdminNav, string> = {
 };
 
 const ADMIN_STYLE = `
-.admin .sidenav .count{margin-left:auto;background:var(--coral);color:var(--on-coral);border-radius:999px;font-size:11.5px;font-weight:800;padding:1px 8px}
-.admin .sidenav .ext{font-weight:500;color:var(--ink-soft)}
+.sidenav .count{margin-left:auto;background:var(--coral);color:var(--on-coral);border-radius:999px;font-size:11.5px;font-weight:800;padding:1px 8px}
+.sidenav .ext{font-weight:500;color:var(--ink-soft)}
 textarea{font:inherit;font-size:15px;padding:10px 12px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--surface);color:var(--ink);width:100%;min-height:120px;resize:vertical}
 textarea.code{font-family:var(--mono);font-size:13.5px;min-height:420px;line-height:1.6}
 textarea:focus{outline:2px solid var(--coral);outline-offset:0;border-color:transparent}
@@ -62,18 +62,18 @@ export interface ShellOpts {
 
 export function adminShell(o: ShellOpts): string {
   const item = (id: AdminNav, href: string, label: string, extra = "") =>
-    `<a href="${href}"${o.active === id ? ' aria-current="page"' : ""}>${ICONS[id]}<span>${label}</span>${extra}</a>`;
-  return page(
-    `${o.title} · Admin`,
-    `<style>${ADMIN_STYLE}</style><div class="admin"><header class="mast topbar"><div class="mast-top">${brand("/admin")}
-      <form method="post" action="/logout" class="who"><span class="tag warn">Admin</span><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
-    <div class="shell"><nav class="sidenav" aria-label="Admin">${item("overview", "/admin", "Overview")}
+    `<a href="${href}"${o.active === id ? ' aria-current="page"' : ""}>${navIcon(ICONS[id], label)}<span>${label}</span>${extra}</a>`;
+  return shellFrame({
+    title: `${o.title} · Admin`,
+    brandHref: "/admin",
+    topRight: `<form method="post" action="/logout" class="who"><span class="tag warn">Admin</span><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form>`,
+    nav: `${item("overview", "/admin", "Overview")}
       <span class="group">Content</span>${item("posts", "/admin/posts", "Blog posts")}${item("pages", "/admin/pages", "Pages")}
       <span class="group">People</span>${item("messages", "/admin/messages", "Messages", o.unread ? `<span class="count">${o.unread}</span>` : "")}${item("users", "/admin/users", "Users")}
       <span class="group">Site</span>${item("settings", "/admin/settings", "Settings")}${item("log", "/admin/log", "Admin log")}
-      <span class="group">Leave</span><a class="ext" href="/" >Back to the app</a><a class="ext" href="/about">View the public site</a></nav>
-    <main class="main"><div class="wrap">${alert("ok", o.notice)}${alert("error", o.error)}${o.main}</div></main></div></div>`,
-  );
+      <span class="group">Leave</span><a class="ext" href="/">${navIcon(ICONS.overview, "Back to the app")}<span>Back to the app</span></a><a class="ext" href="/about">${navIcon(ICONS.pages, "View the public site")}<span>View the public site</span></a>`,
+    main: `<style>${ADMIN_STYLE}</style>${alert("ok", o.notice)}${alert("error", o.error)}${o.main}`,
+  });
 }
 
 const head = (title: string, text: string, action = "") => `<div class="pagehead"><div><h1>${esc(title)}</h1><p>${esc(text)}</p></div>${action}</div>`;
