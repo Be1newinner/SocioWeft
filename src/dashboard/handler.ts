@@ -28,6 +28,7 @@ import {
   type GoogleFlow,
 } from "./auth.js";
 import { handleAutomation, trackedLink } from "./automation.js";
+import { handleCompetitorRoutes } from "../competitors/routes.js";
 import { landingPage } from "./landing.js";
 import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
@@ -589,6 +590,9 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
     if (await handleAutomation({ res, route, method, query, f, all, account, store, config, fetch: deps.fetch, html, redirect, cspWithInstagramImages })) return;
   }
+
+  // Insights > Competitors (src/competitors/routes.ts).
+  if (await handleCompetitorRoutes(route, method, f, query, { account, store, config, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
 
   return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));
 }

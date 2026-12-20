@@ -655,16 +655,17 @@ export function homePage(v: HomeView): string {
 }
 
 export type HomeTab = "dashboard" | "mcp" | "settings";
-export type NavItem = HomeTab | "automation-instagram";
+export type NavItem = HomeTab | "automation-instagram" | "competitors";
 
 const NAV_ICON: Record<NavItem, string> = {
   dashboard: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="6" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="2" width="6" height="4" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="10" y="8" width="6" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="2" y="11" width="6" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>`,
   mcp: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M6 2v4M12 2v4M4 6h10v3a5 5 0 0 1-10 0zM9 14v2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   settings: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="2.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 1.8v2M9 14.2v2M1.8 9h2M14.2 9h2M3.9 3.9l1.4 1.4M12.7 12.7l1.4 1.4M3.9 14.1l1.4-1.4M12.7 5.3l1.4-1.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "automation-instagram": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="5" r="1" fill="currentColor"/></svg>`,
+  competitors: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 15.5h13M4.5 12.5V9M9 12.5V4.5M13.5 12.5V7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`,
 };
 
-/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram) and the page. */
+/** The signed-in layout: top bar, sidebar (Dashboard, MCP, Settings, Automation > Instagram, Insights > Competitors) and the page. */
 export function appShell(o: { account: Account; active: NavItem; title: string; main: string }): string {
   const item = (id: NavItem, href: string, label: string, cls = "") =>
     `<a href="${href}"${cls ? ` class="${cls}"` : ""}${o.active === id ? ` aria-current="page"` : ""}>${NAV_ICON[id]}<span>${label}</span></a>`;
@@ -673,7 +674,8 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
     `<header class="mast topbar"><div class="mast-top">${brand()}
       <form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form></div></header>
     <div class="shell"><nav class="sidenav" aria-label="Main">${item("dashboard", "/", "Dashboard")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}
-      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}</nav>
+      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}
+      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}</nav>
     <main class="main"><div class="wrap">${o.main}
       <p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What Shipsar MCP does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p></div></main></div>`,
   );
