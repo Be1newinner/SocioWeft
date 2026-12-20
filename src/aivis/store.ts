@@ -58,6 +58,13 @@ export const AIVIS_SCHEMA = [
   )`,
   `CREATE INDEX IF NOT EXISTS mcpx_aivis_checks_account_idx ON mcpx_aivis_checks (account_id, day)`,
   `CREATE INDEX IF NOT EXISTS mcpx_aivis_checks_status_idx ON mcpx_aivis_checks (status, queued_at)`,
+  // What removed prompts' checks cost, so removing a prompt never lowers this month's spend or resets the cap.
+  `CREATE TABLE IF NOT EXISTS mcpx_aivis_spend_kept (
+    account_id   TEXT NOT NULL REFERENCES mcpx_accounts(id) ON DELETE CASCADE,
+    day          TEXT NOT NULL,
+    cost_micros  INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS mcpx_aivis_spend_kept_idx ON mcpx_aivis_spend_kept (account_id, day)`,
 ];
 
 /** Most prompts one account may track. */
@@ -360,6 +367,12 @@ export class AiVisibilityStore {
   async removePrompt(accountId: string, id: string): Promise<boolean> {
     const rows = await this.q<{ id: string }>(`DELETE FROM mcpx_aivis_prompts WHERE id = $1 AND account_id = $2 RETURNING id`, [id, accountId]);
     if (!rows.length) return false;
+    // Keep what its checks cost, by day, before they go: the money was spent.
+    const spent = await this.q<{ day: string; total: number | string | null }>(
+      `SELECT day, sum(cost_micros) AS total FROM mcpx_aivis_checks WHERE prompt_id = $1 AND account_id = $2 GROUP BY day`,
+      [id, accountId],
+    );
+    for (const r of spent) if (Number(r.total) > 0) await this.q(`INSERT INTO mcpx_aivis_spend_kept (account_id, day, cost_micros) VALUES ($1, $2, $3)`, [accountId, r.day, Number(r.total)]);
     await this.q(`DELETE FROM mcpx_aivis_checks WHERE prompt_id = $1 AND account_id = $2`, [id, accountId]);
     return true;
   }
@@ -368,7 +381,10 @@ export class AiVisibilityStore {
   async addCheck(c: { accountId: string; promptId: string; engine: TrackEngine; day: string; taskId: string | null; costUsd: number; error?: string }): Promise<void> {
     await this.q(
       `INSERT INTO mcpx_aivis_checks (id, account_id, prompt_id, engine, day, status, task_id, cost_micros, queued_at, error, done_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (prompt_id, engine, day) DO NOTHING`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+       ON CONFLICT (prompt_id, engine, day) DO UPDATE SET status = EXCLUDED.status, task_id = EXCLUDED.task_id, cost_micros = mcpx_aivis_checks.cost_micros + EXCLUDED.cost_micros,
+         queued_at = EXCLUDED.queued_at, error = EXCLUDED.error, done_at = EXCLUDED.done_at, tries = 0
+       WHERE mcpx_aivis_checks.task_id IS NULL AND EXCLUDED.task_id IS NOT NULL`,
       [
         `aic_${randomBytes(9).toString("base64url")}`,
         c.accountId,
@@ -388,7 +404,8 @@ export class AiVisibilityStore {
   /** Spent in the month of `day` (UTC calendar month), in US dollars. */
   async monthSpend(accountId: string, day: string): Promise<number> {
     const [r] = await this.q<{ total: number | string | null }>(`SELECT sum(cost_micros) AS total FROM mcpx_aivis_checks WHERE account_id = $1 AND day >= $2`, [accountId, monthStart(day)]);
-    return Number(r?.total ?? 0) / 1_000_000;
+    const [k] = await this.q<{ total: number | string | null }>(`SELECT sum(cost_micros) AS total FROM mcpx_aivis_spend_kept WHERE account_id = $1 AND day >= $2`, [accountId, monthStart(day)]);
+    return (Number(r?.total ?? 0) + Number(k?.total ?? 0)) / 1_000_000;
   }
 
   /** Queued answers to fetch, oldest first: everyone's, or one account's. */

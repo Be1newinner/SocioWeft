@@ -139,6 +139,8 @@ export async function queueAccount(d: Omit<JobDeps, "deadline">, settings: Setti
   let queued = 0;
   let cost = 0;
   const errors: string[] = [];
+  // A timeout or dropped connection may come after DataForSEO accepted (and charged for) the tasks.
+  let maybeCharged = false;
   for (const engine of settings.engines) {
     try {
       const r = await queueEngine(
@@ -156,10 +158,14 @@ export async function queueAccount(d: Omit<JobDeps, "deadline">, settings: Setti
         if (t.task_id) queued++;
       }
     } catch (e) {
+      if (uncertainFailure(e)) maybeCharged = true;
       errors.push(`${TRACK_ENGINES[engine].label}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  if (!queued) await store.unclaim(settings.accountId, today, settings.lastQueuedDay);
+  // Only a definite refusal frees the day for another try; after a timeout the tasks may be
+  // paid for already, and trying again would pay twice.
+  if (!queued && !maybeCharged) await store.unclaim(settings.accountId, today, settings.lastQueuedDay);
+  if (maybeCharged) errors.push("DataForSEO didn't answer in time, so it may have charged for these checks; they aren't tried again today.");
   await store.setError(settings.accountId, errors.length ? errors.join(" ") : null);
   await external
     .log(settings.accountId, {
@@ -199,4 +205,12 @@ export async function runAiVisibility(d: JobDeps): Promise<JobSummary> {
   }
   await d.store.purge().catch((e) => console.error("Could not purge old AI visibility checks:", e));
   return summary;
+}
+
+/** True for a failure that doesn't show whether the request reached DataForSEO: a timeout, abort or network error. */
+export function uncertainFailure(e: unknown): boolean {
+  if (!(e instanceof Error)) return false;
+  if (e.name === "TimeoutError" || e.name === "AbortError") return true;
+  const cause = (e as { cause?: unknown }).cause;
+  return e instanceof TypeError || /timed? ?out|aborted|fetch failed|ECONNRESET|socket hang up/i.test(e.message) || (cause instanceof Error && uncertainFailure(cause));
 }
