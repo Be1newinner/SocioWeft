@@ -79,16 +79,6 @@ export class Messenger {
   }
 }
 
-/** The Page an Instagram account is linked to, with its Page access token, from the account's sign-in. */
-export async function findPage(user: GraphClient, igUserId: string): Promise<{ pageId: string; pageToken: string; pageName: string } | null> {
-  const res = await user.get<{ data?: { id: string; name?: string; access_token?: string; instagram_business_account?: { id: string } }[] }>("/me/accounts", {
-    fields: "id,name,access_token,instagram_business_account{id}",
-    limit: "100",
-  });
-  const p = (res.data ?? []).find((x) => x.instagram_business_account?.id === igUserId && x.access_token);
-  return p ? { pageId: p.id, pageToken: p.access_token!, pageName: p.name ?? "" } : null;
-}
-
 /** Turns on webhooks for the Page (needs pages_manage_metadata). */
 export async function subscribePage(page: GraphClient, pageId: string): Promise<void> {
   const r = await page.post<{ success?: boolean }>(`/${pageId}/subscribed_apps`, { subscribed_fields: PAGE_SUBSCRIBED_FIELDS });

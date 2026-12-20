@@ -1,12 +1,12 @@
 import type { ServerResponse } from "node:http";
 import { automationStore } from "../automation/webhook.js";
-import { findPage, recentMedia, subscribePage, type MediaItem } from "../automation/messenger.js";
+import { recentMedia, subscribePage, type MediaItem } from "../automation/messenger.js";
 import { defaultConfig, isCommentTrigger, LIMITS, ruleFromForm, TRIGGER_LABEL, TRIGGERS, type Rule, type RuleConfig, type Trigger } from "../automation/rules.js";
 import type { AutomationStore, Contact, Route, RuleStats, SendRow } from "../automation/store.js";
 import type { DashboardConfig } from "../external/config.js";
 import type { Account, ExternalStore } from "../external/store.js";
 import type { FetchLike } from "../gate.js";
-import { GraphClient } from "../instagram/graph.js";
+import { GraphClient, pageForIg } from "../instagram/graph.js";
 import { alert, appShell, APP, esc, field, lamp, tag, when } from "./pages.js";
 
 /**
@@ -402,17 +402,16 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
   if (sub === "setup" && method === "POST") {
     if (ig.expired || !conn) return overview("Instagram's sign-in has expired. Reconnect Instagram under Settings first.", 400);
     const user = new GraphClient(conn.token, appSecret, c.fetch);
-    let page: Awaited<ReturnType<typeof findPage>>;
+    let page: Awaited<ReturnType<typeof pageForIg>>;
     try {
-      page = await findPage(user, ig.igUserId);
+      page = await pageForIg(user, ig.igUserId);
     } catch (e) {
-      return overview(`Meta didn't answer: ${(e as Error).message}`, 502);
+      return overview(`${(e as Error).message} The login also needs the pages_messaging and pages_manage_metadata permissions.`, 400);
     }
-    if (!page) return overview(`No Facebook Page with a Page token was found for @${ig.username}. Reconnect Instagram and tick its Page, with the pages_messaging and pages_manage_metadata permissions.`, 400);
     let subscribed = true;
     let subscribeError: string | null = null;
     try {
-      await subscribePage(new GraphClient(page.pageToken, appSecret, c.fetch), page.pageId);
+      await subscribePage(user.withToken(page.pageToken), page.pageId);
     } catch (e) {
       subscribed = false;
       subscribeError = (e as Error).message;

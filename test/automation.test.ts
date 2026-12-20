@@ -31,7 +31,7 @@ interface Call {
 }
 
 /** A fake Graph API that records each call; `opts` steers its answers. */
-function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; mediaTime?: string; rateLimit?: boolean } = {}) {
+function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; refuseQuickReplies?: boolean; mediaTime?: string; rateLimit?: boolean } = {}) {
   const calls: Call[] = [];
   const fetchImpl = async (url: string, init?: RequestInit) => {
     const u = new URL(url);
@@ -47,6 +47,7 @@ function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; mediaTi
     if (path === `/${PAGE}/messages`) {
       if (opts.rateLimit) return json({ error: { message: "Too many calls", code: 4 } }, 400);
       if (opts.refuseTemplates && params.message?.includes('"template"')) return json({ error: { message: "Unsupported template", code: 100 } }, 400);
+      if (opts.refuseQuickReplies && params.message?.includes('"quick_replies"')) return json({ error: { message: "Text only", code: 100 } }, 400);
       const r = JSON.parse(params.recipient);
       return json({ recipient_id: r.id ?? "igsid-from-reply", message_id: `m-${calls.length}` });
     }
@@ -292,6 +293,14 @@ describe("engine", () => {
     expect(last.message).toMatchObject({ quick_replies: [{ payload: payloadFor(r.id, "open") }] });
     await engine.handle([dm("q1", "Send me the link", "u8", { quickReply: payloadFor(r.id, "open") })]);
     expect((await auto.stats(accountId, IG))[r.id].opened).toBe(1);
+
+    // Text only: any reply opens the flow.
+    graph.opts.refuseQuickReplies = true;
+    await engine.handle([comment("c12", "link", "u10")]);
+    expect(sent(graph.calls).at(-1)!.message.text).toMatch(/Reply to this message/);
+    expect((await auto.contact(IG, "u10"))!.state).toMatchObject({ awaiting: "open", ruleId: r.id });
+    await engine.handle([dm("q2", "yes please", "u10")]);
+    expect(sent(graph.calls).at(-1)).toMatchObject({ to: { id: "u10" }, message: { attachment: { payload: { text: "Here you go" } } } });
 
     const count = graph.calls.length;
     await engine.handle([{ ...(comment("c10", "link") as Extract<IgEvent, { kind: "comment" }>), igUserId: "9999" }]);

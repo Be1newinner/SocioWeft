@@ -33,7 +33,8 @@ export interface Contact {
   lastSeenAt: string;
 }
 
-export type ContactState = { awaiting: "email" | "phone"; ruleId: string; tries: number };
+/** open: the opening DM went as plain text (no button), so any reply from them opens the flow. */
+export type ContactState = { awaiting: "email" | "phone" | "open"; ruleId: string; tries: number };
 
 /** trigger: a comment or message matched; opened: they tapped the opening DM; answer: they gave their email or phone. */
 export type Step = "trigger" | "public_reply" | "opening_dm" | "opened" | "follow_gate" | "ask" | "answer" | "link_dm" | "follow_up";

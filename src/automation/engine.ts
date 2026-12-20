@@ -199,8 +199,9 @@ export class Engine {
     const text = fill(rule.config.opening.text, ev.fromUsername);
     const payload = payloadFor(rule.id, "open");
     try {
-      await this.privateReplyWithButton(ctx.m, ev.commentId, text, rule.config.opening.button, payload);
-      await this.log(ctx, rule, ev.fromId, "opening_dm", "sent", null);
+      const how = await this.privateReplyWithButton(ctx.m, ev.commentId, text, rule.config.opening.button, payload);
+      await this.log(ctx, rule, ev.fromId, "opening_dm", "sent", how === "button" ? null : `Sent as ${how === "text" ? "plain text" : "quick replies"}: Instagram refused the button`);
+      if (how === "text") await this.d.auto.updateContact(ev.igUserId, ev.fromId, { state: { awaiting: "open", ruleId: rule.id, tries: 0 } });
       if (rule.config.tag) await this.d.auto.updateContact(ev.igUserId, ev.fromId, { addTag: rule.config.tag });
     } catch (e) {
       if (rateLimited(e) && !retry) {
@@ -212,14 +213,26 @@ export class Engine {
     }
   }
 
-  /** The button template first; Instagram's quick replies if the template is refused. */
-  private async privateReplyWithButton(m: Messenger, commentId: string, text: string, label: string, payload: string): Promise<void> {
+  /**
+   * The button template first; Instagram's quick replies if the template is
+   * refused; plain text as a last resort, where any reply opens the flow.
+   */
+  private async privateReplyWithButton(m: Messenger, commentId: string, text: string, label: string, payload: string): Promise<"button" | "quick_reply" | "text"> {
+    const refusedFormat = (e: unknown) => e instanceof GraphError && !rateLimited(e) && e.code !== 10 && e.code !== 190;
     try {
       await m.privateReply(commentId, buttonMessage(text, [{ type: "postback", title: label, payload }]));
+      return "button";
     } catch (e) {
-      if (!(e instanceof GraphError) || rateLimited(e) || e.code === 10 || e.code === 190) throw e;
-      await m.privateReply(commentId, quickReplyMessage(text, [{ title: label, payload }]));
+      if (!refusedFormat(e)) throw e;
     }
+    try {
+      await m.privateReply(commentId, quickReplyMessage(text, [{ title: label, payload }]));
+      return "quick_reply";
+    } catch (e) {
+      if (!refusedFormat(e)) throw e;
+    }
+    await m.privateReply(commentId, textMessage(`${text}\n\nReply to this message to get it.`));
+    return "text";
   }
 
   /** Whether a comment rule watches this post. A "next post" rule binds to the first post published after it went live. */
@@ -254,6 +267,11 @@ export class Engine {
     const st = c.state!;
     const rule = await this.d.auto.rule(ctx.route.accountId, st.ruleId);
     if (!rule || !rule.enabled) return this.d.auto.updateContact(c.igUserId, c.igsid, { state: null });
+    if (st.awaiting === "open") {
+      await this.d.auto.updateContact(c.igUserId, c.igsid, { state: null });
+      await this.log(ctx, rule, c.igsid, "opened", "sent", null);
+      return this.proceed(ctx, rule, (await this.d.auto.contact(c.igUserId, c.igsid))!, "gate");
+    }
     const value = st.awaiting === "email" ? cleanEmail(text) : cleanPhone(text);
     if (value) {
       await this.d.auto.updateContact(c.igUserId, c.igsid, { state: null, ...(st.awaiting === "email" ? { email: value } : { phone: value }) });
@@ -291,8 +309,9 @@ export class Engine {
         return this.sendStep(ctx, rule, c, "follow_gate", buttonMessage(fill(cfg.followGate.text, c.username), [{ type: "postback", title: cfg.followGate.button, payload: payloadFor(rule.id, "followed") }]));
       }
     }
-    if (from !== "link" && cfg.ask.field !== "none" && !(cfg.ask.field === "email" ? c.email : c.phone)) {
-      await this.d.auto.updateContact(c.igUserId, c.igsid, { state: { awaiting: cfg.ask.field, ruleId: rule.id, tries: 0 } });
+    const askField = cfg.ask.field;
+    if (from !== "link" && askField !== "none" && !(askField === "email" ? c.email : c.phone)) {
+      await this.d.auto.updateContact(c.igUserId, c.igsid, { state: { awaiting: askField, ruleId: rule.id, tries: 0 } });
       return this.sendStep(ctx, rule, c, "ask", textMessage(fill(cfg.ask.text, c.username)));
     }
     await this.sendStep(ctx, rule, c, "link_dm", await this.linkMessage(ctx.route, rule, c.igsid, fill(cfg.link.text, c.username)));
