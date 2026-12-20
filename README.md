@@ -4,14 +4,14 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 88 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
-at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
-the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
+uses 88 tools from Claude on its own data. Visitors who aren't signed in see the public site (see
+[Public site and admin panel](#public-site-and-admin-panel)), and the owner
+manages it from an admin panel at `/admin`. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
 instructions URL for Meta's app settings) and `/contact`, a form that emails
 the developer (`src/dashboard/legal.ts`).
 
-It is completely separate from the admin panel: its own Vercel project, its
+It is completely separate from Shipsar's main admin panel (admin.shipsar.com; not the `/admin` above): its own Vercel project, its
 own Postgres database (not the admin panel's `crm_public`), its own Upstash
 Redis for short-lived things, its own accounts and tokens. The **admin MCP** (Shipsar's
 own blog posts, services, area pages, FAQs, projects, purge cache) runs inside
@@ -617,6 +617,48 @@ the posts (caption, link, thumbnail) and reach for the top posts.
 What it can't show: visits from untagged links can't be traced to a post;
 purchases finished later in another browser than Instagram's in-app browser
 usually count as direct; revenue needs GA4 ecommerce purchase events.
+
+## Public site and admin panel
+
+Visitors who aren't signed in get the public site (`src/site/`), server
+rendered with no scripts under the same strict CSP as the app:
+
+- `/` home, `/features`, `/pricing`, `/about`, `/contact`, `/privacy`,
+  `/terms`, `/data-deletion`. Feature copy lives in `src/site/features.ts`;
+  features still in review carry `live: false` and show "Coming soon".
+- `/docs` and `/docs/mcp`: how to add the MCP server to Claude, and every tool
+  with its arguments, read from the tool registry at runtime
+  (`src/site/catalog.ts`), so the list can't drift. Tools are grouped by the
+  service lists in `src/dashboard/landing.ts`; anything not listed there shows
+  under "More tools".
+- `/blog`, `/blog/<slug>`, `/blog/category/<slug>`, `/blog/tag/<slug>` and
+  `/blog/rss.xml`, with Open Graph, article meta and JSON-LD.
+- `/pages/<slug>` for pages written in the admin panel.
+- `/robots.txt`, `/sitemap.xml`, `/llms.txt` and `/llms-full.txt`
+  (https://llmstxt.org; the second lists every MCP tool for AI assistants).
+
+The **admin panel** at `/admin` is for the owner only: an account whose email
+is in `OWNER_EMAILS` and confirmed. Everyone else gets a 404. It uses the
+normal sign-in and the app's same-origin form check, and writes every change to
+an admin log. Sidebar:
+
+- **Overview**: accounts, sign-ups per day, MCP use, posts and unread messages.
+- **Blog posts**: write in Markdown, preview, save drafts, publish now or at a
+  time (India time); scheduled posts go live by themselves when the time comes.
+- **Pages**: replace the text of About, Pricing, Privacy, Terms or Data
+  deletion (the editor starts from the built-in text), or add pages at
+  `/pages/<slug>`. Removing your text brings the built-in text back.
+- **Messages**: contact-form messages (kept 12 months; still emailed to
+  `CONTACT_EMAIL` when SMTP is set).
+- **Users**: every account with what it has connected (never keys or data),
+  and disable / enable. Disabling signs the account out, turns its MCP access
+  off and refuses sign-in; nothing is deleted. Owner accounts can't be disabled.
+- **Settings**: site name, tagline, announcement bar, pricing note, social links.
+- **Admin log**.
+
+Tables: `mcpx_site_posts`, `mcpx_site_pages`, `mcpx_site_messages`,
+`mcpx_site_settings`, `mcpx_site_account_flags` and `mcpx_admin_log`
+(`src/site/store.ts`), created on first use or by `pnpm db:migrate`.
 
 ## Run locally
 

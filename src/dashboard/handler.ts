@@ -32,9 +32,11 @@ import { handleAutomation, trackedLink } from "./automation.js";
 import { handleCompetitorRoutes } from "../competitors/routes.js";
 import { handleConversions } from "./conversions.js";
 import { handleAiVisibilityRoutes } from "../aivis/routes.js";
-import { landingPage } from "./landing.js";
-import { contactPage, dataDeletionPage, DEFAULT_CONTACT_EMAIL, privacyPage, readContact, termsPage, type LegalOpts } from "./legal.js";
 import { handleReportsRoute, reportsView } from "./reportsRoutes.js";
+import { DEFAULT_CONTACT_EMAIL } from "./legal.js";
+import { handleAdmin, isOwner } from "../site/admin/routes.js";
+import { handleSite } from "../site/routes.js";
+import { SiteStore } from "../site/store.js";
 import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, resetPage, signupPage, type HomeTab, type HomeView } from "./pages.js";
 
 /**
@@ -111,6 +113,7 @@ const ERRORS: Record<string, string> = {
   state: "The sign-in expired or came from somewhere else. Try again.",
   unverified: "Confirm your email first: we've sent a new link.",
   link: "That link has expired or was already used.",
+  disabled: "This account has been disabled. Contact us if you think this is a mistake.",
 };
 
 const SECURITY_HEADERS = {
@@ -201,7 +204,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const authOpts = { googleReady, emailReady, setupProblem };
 
   // After signing in, go back to a waiting OAuth approval (only ever /authorize on this app).
-  const startSession = (a: Account) => {
+  const startSession = async (a: Account) => {
+    if (await new SiteStore(store).disabled(a.id)) return redirect(res, "/login?e=disabled");
     let next = "/";
     try {
       const n = decodeURIComponent(cookies[NEXT_COOKIE] ?? "");
@@ -348,40 +352,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "logout" && method === "POST") return endSession("/login");
 
-  // The public landing page: /about always, and / for visitors who aren't signed in.
-  const landing = () => html(res, 200, landingPage({ origin: base, signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])) }));
-  if (route === "about" && method === "GET") return landing();
-
-  // Public pages: privacy, terms, data deletion (Meta's data deletion instructions URL) and the contact form.
-  const legal: LegalOpts = {
-    origin: base,
-    legalName: config.legalName ?? "Shipsar",
-    legalAddress: config.legalAddress,
-    contactEmail: config.contactEmail ?? DEFAULT_CONTACT_EMAIL,
-    signedIn: Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE])),
-  };
-  if (route === "privacy" && method === "GET") return html(res, 200, privacyPage(legal));
-  if (route === "terms" && method === "GET") return html(res, 200, termsPage(legal));
-  if (route === "data-deletion" && method === "GET") return html(res, 200, dataDeletionPage(legal));
-  if (route === "contact" && method === "GET") return html(res, 200, contactPage(legal, { canSend: Boolean(mailer), sent: query.get("n") === "sent" }));
-  if (route === "contact" && method === "POST") {
-    const got = readContact(f);
-    const values = { message: f.message, email: f.email, phone: f.phone };
-    if (!got.ok) return got.spam ? redirect(res, "/contact?n=sent") : html(res, 400, contactPage(legal, { canSend: Boolean(mailer), error: got.error, values }));
-    if (!mailer) return html(res, 503, contactPage(legal, { canSend: false, values }));
-    if (!(await store.underLimit(`contact:ip:${ip}`, 5, 3600)) || !(await store.underLimit(`contact:email:${got.email}`, 3, 3600))) {
-      return html(res, 429, contactPage(legal, { canSend: true, error: "Too many messages. Wait an hour and try again, or email us.", values }));
-    }
-    const text = `New message from the Shipsar MCP contact form.\n\nFrom: ${got.email}\nPhone: ${got.phone ?? "not given"}\nSent: ${new Date().toISOString()}\n\n${got.message}\n\nReply to this email to answer ${got.email}.`;
-    try {
-      await mailer.send(legal.contactEmail, `Shipsar MCP contact: ${got.email}`, text, { replyTo: got.email });
-    } catch (e) {
-      console.error("Could not send a contact message:", e);
-      return html(res, 502, contactPage(legal, { canSend: true, error: `The message couldn't be sent just now. Please try again, or email ${legal.contactEmail}.`, values }));
-    }
-    return redirect(res, "/contact?n=sent");
-  }
-  if (route === "" && method === "GET" && !cookies[SESSION_COOKIE]) return landing();
+  // The public site (src/site/routes.ts): home, features, pricing, about, docs, blog, written pages, legal pages,
+  // the contact form, robots.txt, sitemap.xml, RSS and llms.txt.
+  const signedInNow = Boolean(readSession(config.sessionSecret, cookies[SESSION_COOKIE]));
+  const legalBase = { origin: base, legalName: config.legalName ?? "Shipsar", legalAddress: config.legalAddress, contactEmail: config.contactEmail ?? DEFAULT_CONTACT_EMAIL };
+  if (
+    await handleSite({ route, method, query, form: f, res, store, mailer, origin: base, signedIn: signedInNow, hasSessionCookie: Boolean(cookies[SESSION_COOKIE]), ip, legal: legalBase, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })
+  )
+    return;
 
   // Link buttons in automation DMs: count the click, then go to the rule's link.
   if (route.startsWith("r/") && method === "GET") {
@@ -618,6 +596,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   // Insights > AI visibility (src/aivis/routes.ts).
   if (await handleAiVisibilityRoutes(route, method, f, query, { account, store, all, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
+
+  // The owner's admin panel (src/site/admin/): only for OWNER_EMAILS; anyone else gets the 404 below.
+  if ((route === "admin" || route.startsWith("admin/")) && isOwner(config, account)) {
+    if (await handleAdmin({ route, method, query, form: f, account, store, config, origin: base, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
+  }
 
   return html(res, 404, messagePage("Not found", "There's no page here.", { href: "/", label: "Go to your account" }));
 }
