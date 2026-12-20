@@ -1,3 +1,4 @@
+import { purgeAccountMedia } from "../media/storage.js";
 import type { Account, ExternalStore } from "../external/store.js";
 import type { Mailer } from "../external/mail.js";
 import { agencyPage, invitePage } from "./pages.js";
@@ -125,6 +126,7 @@ export async function handleWorkspaces(d: WorkspaceRouteDeps): Promise<boolean> 
     if (!client) return show(404, { error: "No such client." });
     if ((f.confirm ?? "").trim() !== client.name) return show(400, { error: "Type the client's name exactly to delete it." });
     await ws.deleteClient(me, id);
+    await purgeAccountMedia([id]);
     d.redirect("/agency?n=deleted", account.workspace.current.id === id ? null : undefined);
     return true;
   }

@@ -46,7 +46,7 @@ import { DEFAULT_CONTACT_EMAIL } from "./legal.js";
 import { handleAdmin, isOwner } from "../site/admin/routes.js";
 import { handleSite } from "../site/routes.js";
 import { SiteStore } from "../site/store.js";
-import { isImageKind, IMAGE_KINDS, openMediaStorage, PUBLIC_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
+import { DAILY_UPLOAD_BYTES, isImageKind, IMAGE_KINDS, openMediaStorage, PUBLIC_MEDIA_PATH, purgeAccountMedia, type MediaStorage } from "../media/storage.js";
 import { UPLOAD_SCRIPT, UPLOAD_SCRIPT_PATH } from "../media/uploadScript.js";
 import { unsubscribePage, consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, NAV_COOKIE, resetPage, shellPrefs, signupPage, type HomeTab, type HomeView } from "./pages.js";
 import { dashboardOverview, handleInsights } from "../insights/routes.js";
@@ -702,6 +702,8 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!(await store.underLimit(`media:image:${me.id}`, 60, 3600))) return reply(429, { error: "Too many uploads in an hour. Wait a bit and try again." });
     const t = await m.imageTicket(kind, site ? "site" : { accountId: account.id }, { name: (f.name ?? "").slice(0, 200), type: (f.type ?? "").trim().slice(0, 100), size: Number((f.size ?? "").slice(0, 20)) });
     if ("error" in t) return reply(400, t);
+    // Storage costs money: a daily byte budget per workspace, on top of the hourly count.
+    if (!(await store.underBudget(`media:image:bytes:${site ? "site" : account.id}`, Number(f.size), DAILY_UPLOAD_BYTES.image, 86_400))) return reply(429, { error: "This workspace has uploaded a lot of images today. Try again tomorrow." });
     await store.log(account.id, { who, tool: null, resource: "media", target: `upload ${kind}`, outcome: "applied", params: { key: t.key, bytes: Number(f.size) } });
     return reply(200, t);
   }
@@ -729,9 +731,11 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
 
   if (route === "account/delete" && method === "POST") {
     if (normalEmail(f.confirm ?? "") !== me.email) return home({ error: "Type your email exactly to delete the account." }, 400);
-    // An agency's clients go with its admin.
+    // An agency's clients go with its admin, and every file any of them uploaded.
+    const clientIds = (await workspaces.clients(me.id)).map((c) => c.id);
     await workspaces.deleteOwnedClients(me);
     await store.deleteAccount(me.id);
+    await purgeAccountMedia([me.id, ...clientIds], media(), deps.fetch as typeof fetch | undefined);
     return endSession("/login?n=deleted");
   }
 

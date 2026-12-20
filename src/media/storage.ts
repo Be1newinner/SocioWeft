@@ -88,6 +88,18 @@ export const validPublicKey = (key: string): boolean => PUBLIC_KEY.test(key);
 const mb = (n: number) => `${Math.round(n / 1024 / 1024)} MB`;
 
 export const validKey = (key: string): boolean => KEY.test(key);
+
+/** True when the bytes start like the image type says (JPEG, PNG or WebP magic numbers). */
+export function looksLike(type: string, b: Uint8Array): boolean {
+  const at = (i: number, ...bytes: number[]) => bytes.every((x, j) => b[i + j] === x);
+  if (type === "image/jpeg") return at(0, 0xff, 0xd8, 0xff);
+  if (type === "image/png") return at(0, 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a);
+  if (type === "image/webp") return at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50);
+  return false;
+}
+
+/** Bytes one account may have signed for upload in a day: scheduler media (reels are big) and public images. */
+export const DAILY_UPLOAD_BYTES = { media: 3 * 1024 * 1024 * 1024, image: 200 * 1024 * 1024 } as const;
 export const keyBelongsTo = (key: string, accountId: string): boolean => validKey(key) && key.startsWith(`accounts/${accountId}/`);
 
 export interface UploadTicket {
@@ -166,7 +178,10 @@ export class MediaStorage {
     const res = await fetchImpl(await this.signedGet(key, 60));
     if (!res.ok) return null;
     const type = IMAGE_TYPE_BY_EXT[key.slice(key.lastIndexOf(".") + 1)];
-    return { body: await res.arrayBuffer(), type };
+    const body = await res.arrayBuffer();
+    // The upload's declared type was signed, but not its bytes: serve only what really is that image.
+    if (!looksLike(type, new Uint8Array(body))) return null;
+    return { body, type };
   }
 
   /** A signed GET for a key. */
@@ -197,6 +212,39 @@ export class MediaStorage {
     return this.signedGet(key, PREVIEW_SECONDS);
   }
 
+  /**
+   * Deletes every file an account uploaded (its scheduler media and its public
+   * images), when the account or client is deleted. Returns how many went.
+   * Bounded, so a huge account can't hold the request: whatever is left is
+   * reported by `left`.
+   */
+  async deleteAccountFiles(accountId: string, fetchImpl: typeof fetch = fetch, max = 2000): Promise<{ deleted: number; left: boolean }> {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(accountId)) return { deleted: 0, left: false };
+    let deleted = 0;
+    for (const prefix of [`accounts/${accountId}/`, `public/accounts/${accountId}/`]) {
+      let token: string | null = null;
+      do {
+        const list = new URL(`${this.cfg.endpoint}/${this.cfg.bucket}`);
+        list.searchParams.set("list-type", "2");
+        list.searchParams.set("prefix", prefix);
+        list.searchParams.set("max-keys", "1000");
+        if (token) list.searchParams.set("continuation-token", token);
+        const res = await fetchImpl((await this.aws.sign(list.toString(), { method: "GET", aws: { signQuery: true } })).url, { signal: AbortSignal.timeout(15_000) });
+        if (!res.ok) throw new Error(`Listing ${prefix} failed (${res.status}).`);
+        const xml = await res.text();
+        const keys = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1].replace(/&amp;/g, "&")).filter((k) => k.startsWith(prefix));
+        for (const key of keys) {
+          if (deleted >= max) return { deleted, left: true };
+          const del = await fetchImpl((await this.aws.sign(this.objectUrl(key), { method: "DELETE", aws: { signQuery: true } })).url, { method: "DELETE", signal: AbortSignal.timeout(15_000) });
+          if (!del.ok && del.status !== 404) throw new Error(`Deleting ${key} failed (${del.status}).`);
+          deleted++;
+        }
+        token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? (/<NextContinuationToken>([^<]+)<\/NextContinuationToken>/.exec(xml)?.[1] ?? null) : null;
+      } while (token);
+    }
+    return { deleted, left: false };
+  }
+
   /** The bucket's origin, for the scheduler page's Content-Security-Policy (connect-src). */
   origin(): string {
     return new URL(this.cfg.endpoint).origin;
@@ -211,3 +259,22 @@ export function openMediaStorage(env: NodeJS.ProcessEnv = process.env): MediaSto
 
 /** True when uploads are set up, so forms show their upload buttons. */
 export const uploadsOn = (env: NodeJS.ProcessEnv = process.env): boolean => readMediaStorage(env) !== null;
+
+/**
+ * Best effort, after an account or client is deleted: its uploaded files go too.
+ * A failure is logged, never thrown, so the deletion itself still completes.
+ */
+export async function purgeAccountMedia(accountIds: string[], m: MediaStorage | null = openMediaStorage(), fetchImpl: typeof fetch = fetch): Promise<number> {
+  if (!m) return 0;
+  let n = 0;
+  for (const id of accountIds) {
+    try {
+      const r = await m.deleteAccountFiles(id, fetchImpl);
+      n += r.deleted;
+      if (r.left) console.error(`Uploaded files of ${id}: more than one run's worth; the rest stay until the next purge.`);
+    } catch (e) {
+      console.error(`Couldn't delete the uploaded files of ${id}:`, e);
+    }
+  }
+  return n;
+}
