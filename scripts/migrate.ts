@@ -3,6 +3,7 @@
 // The app also runs the same statements once per process, so this is only
 // needed to set up or check the database by hand.
 import pg from "pg";
+import { AIVIS_SCHEMA } from "../src/aivis/store.js";
 import { SCHEMA } from "../src/external/schema.js";
 
 const url = process.env.EXTERNAL_DATABASE_URL;
@@ -12,7 +13,7 @@ if (!url) {
 }
 const client = new pg.Client({ connectionString: url });
 await client.connect();
-for (const sql of SCHEMA) await client.query(sql);
+for (const sql of [...SCHEMA, ...AIVIS_SCHEMA]) await client.query(sql);
 const { rows } = await client.query(`SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_name LIKE 'mcpx_%' ORDER BY 1`);
 console.log("Tables:", rows.map((r: { table_name: string }) => r.table_name).join(", "));
 await client.end();

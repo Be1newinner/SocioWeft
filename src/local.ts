@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
 import { handleAutomationCron, handleMetaWebhook, readAutomationConfig } from "./automation/webhook.js";
+import { handleAiVisibilityCron } from "./aivis/cron.js";
 import { handleDashboard, type Form } from "./dashboard/handler.js";
 import { deps, handleMcp } from "./handler.js";
 
@@ -26,6 +27,7 @@ createServer(async (req, res) => {
   const raw = req.method === "POST" ? await readBody(req) : "";
   if (raw === null) return void res.writeHead(413).end();
 
+  if (path === "/api/cron/ai-visibility") return handleAiVisibilityCron(req, res, deps());
   if (path === "/api/meta-webhook" || path === "/api/automation-cron") {
     const d = deps();
     const d2 = { store: d.store, config: d.config, automation: readAutomationConfig() };
