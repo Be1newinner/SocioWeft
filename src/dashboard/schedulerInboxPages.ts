@@ -209,7 +209,7 @@ function postForm(v: SchedulerView): string {
       <div class="fields">${field("Date and time", `<input type="datetime-local" name="when" value="${esc(whenValue)}">`)}${field("Time zone", `<select name="tz">${zones}</select>`)}</div>
       <label class="inline"><input type="checkbox" name="share_to_feed" value="1"${share ? " checked" : ""}> Also show reels in the main feed</label>
       <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn primary" type="submit" name="now" value="0">${e ? "Save changes" : "Schedule"}</button><button class="btn" type="submit" name="now" value="1">Publish now</button>${e ? `<a class="btn" href="/automation/instagram/scheduler?m=${v.month}&amp;tz=${encodeURIComponent(v.tz)}">Stop editing</a>` : ""}</div>
-      <p class="small soft">Scheduled posts go out within about 5 minutes of their time. Instagram allows 100 posts in 24 hours per account; a post past the limit waits for room.</p>
+      <p class="small soft">Scheduled posts go out within a few minutes of their time. Instagram allows 100 posts in 24 hours per account; a post past the limit waits for room.</p>
     </form></section>`;
 }
 

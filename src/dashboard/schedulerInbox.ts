@@ -48,7 +48,7 @@ const NOTICES: Record<string, string> = {
   changed: "Scheduled post changed.",
   cancelled: "Post cancelled.",
   published: "Published on Instagram.",
-  queued: "It goes out on the next run, within about 5 minutes.",
+  queued: "Instagram is still processing it; it goes out on the next run, in a few minutes.",
   sent: "Message sent.",
   replied: "Reply posted.",
   dm: "Sent as a direct message.",

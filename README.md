@@ -212,15 +212,18 @@ scheduler takes public `https://` links (your site, a CDN, S3, Cloudinary)
 rather than uploads: the pages run no scripts, and a Vercel function takes at
 most 4.5 MB per request, too little for reels. Photos must be JPEG; videos MP4.
 
-**Publishing job.** `api/cron/publish.ts` runs every 5 minutes (`crons` in
-`vercel.json`) and needs `CRON_SECRET` (16+ characters; Vercel sends it as
-`Authorization: Bearer …`). It makes each post's media container up to 20
-minutes early so reels are processed by their time, publishes when the time
-comes, waits while the account is at Instagram's 24-hour limit (100 posts),
-retries Meta's passing errors three times, and marks a post failed with
-Instagram's reason otherwise. A 5-minute cron needs a Vercel Pro plan (Hobby
-runs crons once a day); on Hobby, call `/api/cron/publish` with the header
-from an outside scheduler instead.
+**Publishing job.** `api/cron/publish.ts` publishes what is due. It needs
+`CRON_SECRET` (16+ characters) in the Vercel project and must be called with
+`Authorization: Bearer <CRON_SECRET>` every 5 minutes. Vercel's free plan runs
+its own crons only once a day (a more frequent one fails the deploy), so the
+GitHub Actions workflow `.github/workflows/publish-scheduled-posts.yml` calls
+it instead; give the repository the secrets `DASHBOARD_URL` and `CRON_SECRET`.
+On Vercel Pro you can use a Vercel cron instead (`"crons": [{ "path":
+"/api/cron/publish", "schedule": "*/5 * * * *" }]` in `vercel.json`). Each run
+makes a post's media container up to 20 minutes early so reels are processed
+by their time, publishes when the time comes, waits while the account is at
+Instagram's 24-hour limit (100 posts), retries Meta's passing errors three
+times, and marks a post failed with Instagram's reason otherwise.
 
 **Where it's kept.** Postgres tables `mcpx_scheduled_posts`,
 `mcpx_saved_replies`, `mcpx_inbox_contacts` and `mcpx_inbox_reads`
