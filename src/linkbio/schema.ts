@@ -20,6 +20,14 @@ export const BIO_SCHEMA = [
     created_at  TIMESTAMPTZ NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL
   )`,
+  // Who used each handle. No foreign key on purpose: the row outlives a deleted account,
+  // so a released handle stays held for its old owner (HANDLE_HOLD_DAYS) and old links
+  // already posted on Instagram can't start showing a stranger's page.
+  `CREATE TABLE IF NOT EXISTS mcpx_bio_handles (
+    handle       TEXT PRIMARY KEY,
+    account_id   TEXT NOT NULL,
+    released_at  TIMESTAMPTZ
+  )`,
   // The page's links, in order. Visitors are only ever redirected to these.
   `CREATE TABLE IF NOT EXISTS mcpx_bio_links (
     id          TEXT PRIMARY KEY,

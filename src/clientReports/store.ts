@@ -108,6 +108,19 @@ export class ReportStore {
     return rows.map((r) => ({ accountId: r.account_id, recipients: r.recipients.split(",").filter(Boolean) }));
   }
 
+  /**
+   * Takes a workspace's month before anything is sent, so two runs, or a run
+   * that was cut off after sending, can't email it twice. True for the run
+   * that took it. A month that failed isn't retried every day either.
+   */
+  async claimMonth(accountId: string, month: string): Promise<boolean> {
+    const rows = await this.q(
+      `UPDATE mcpx_report_schedule SET last_sent_month = $2, last_error = NULL WHERE account_id = $1 AND enabled = true AND (last_sent_month IS NULL OR last_sent_month < $2) RETURNING account_id`,
+      [accountId, month],
+    );
+    return rows.length > 0;
+  }
+
   /** Marks a month as done for a workspace (sent, or failed: a failure isn't retried every day). */
   async markSent(accountId: string, month: string, error: string | null): Promise<void> {
     await this.q(`UPDATE mcpx_report_schedule SET last_sent_month = $2, last_error = $3 WHERE account_id = $1`, [accountId, month, error ? error.slice(0, 500) : null]);

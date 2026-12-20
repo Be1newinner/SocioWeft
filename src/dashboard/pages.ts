@@ -405,6 +405,14 @@ export function consentPage(v: ConsentView): string {
   );
 }
 
+/** Asks before unsubscribing: a GET must not change anything, since mail scanners open links. */
+export function unsubscribePage(what: string, action: string): string {
+  return authShell(
+    "Unsubscribe",
+    `<div><h2>Stop ${esc(what)}?</h2><p style="margin-top:10px">Press the button to stop getting ${esc(what)} by email. Nothing else changes.</p></div><form method="post" action="${esc(action)}"><button class="btn primary block" type="submit">Unsubscribe</button></form>`,
+  );
+}
+
 export function messagePage(title: string, text: string, link = { href: "/login", label: "Sign in" }): string {
   return authShell(title, `<div><h2>${esc(title)}</h2><p style="margin-top:10px">${esc(text)}</p></div><p><a class="btn primary" href="${esc(link.href)}">${esc(link.label)}</a></p>`);
 }

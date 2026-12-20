@@ -99,6 +99,12 @@ export async function handleBioPublic(req: IncomingMessage, res: ServerResponse,
     const handle = cleanHandle(page[1]);
     const p = "handle" in handle ? await deps.bio.pageByHandle(handle.handle) : null;
     if (!p || !p.published) {
+      // A handle its owner renamed away from: old links go to the new address while it's held.
+      const moved = !p && "handle" in handle ? await deps.bio.movedTo(handle.handle) : null;
+      if (moved) {
+        res.writeHead(301, { ...PUBLIC_HEADERS, location: `/l/${moved}` }).end();
+        return true;
+      }
       res.writeHead(404, PUBLIC_HEADERS).end(method === "HEAD" ? undefined : bioNotFoundPage());
       return true;
     }
