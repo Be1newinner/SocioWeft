@@ -4,6 +4,8 @@
  * once per process before its first query, and `pnpm db:migrate` runs them by
  * hand. Times are written by the app, so the SQL stays plain.
  */
+import { AUTOMATION_SCHEMA } from "../automation/schema.js";
+
 export const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS mcpx_accounts (
     id               TEXT PRIMARY KEY,
@@ -79,4 +81,6 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_access_idx ON mcpx_oauth_grants (access_hash)`,
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_refresh_idx ON mcpx_oauth_grants (refresh_hash)`,
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_prev_idx ON mcpx_oauth_grants (prev_refresh_hash)`,
+  // Instagram automation (src/automation/schema.ts).
+  ...AUTOMATION_SCHEMA,
 ];

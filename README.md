@@ -157,6 +157,9 @@ MCP.
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Step 3 |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
+   | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
+   | `CRON_SECRET` | Optional: protects `/api/automation-cron`, which sends follow-ups and queued DMs |
+   | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
    | `CONTACT_EMAIL` | Where `/contact` messages go (default `info@shipsar.com`) |
    | `LEGAL_NAME`, `LEGAL_ADDRESS` | The operator named on `/privacy`, `/terms` and `/data-deletion` (default `Shipsar`, no address) |
 
@@ -322,6 +325,90 @@ sets and ads are always created paused.
 | `ads_update` | Rename, or change a budget, end time or bid, `dry_run: true` by default |
 | `ads_set_status` | Turn on (spends money), pause, archive or delete, `dry_run: true` by default |
 
+## Instagram automation
+
+Signed in, the app has a sidebar: **Dashboard** (setup and activity),
+**MCP** (access switch, connected apps, tokens), **Settings** (website,
+connections, account) and **Automation > Instagram**. There each account
+builds ManyChat-style automations for the Instagram account its tools use:
+
+| Trigger | What it sends |
+|---|---|
+| Comment on a post or reel (any post, chosen posts, or the next one published) | Optional public reply (up to 3 variations, one picked at random), then the **opening DM** as a private reply with a button. Tapping it opens the conversation; then the follow check, the question and the link |
+| Comment during an Instagram Live | The same, while the Live is on |
+| Keyword in a DM, reply to a story | The follow check, the question and the link at once (they wrote first) |
+| Mention in a story | A thank-you DM, with or without links |
+
+Every automation can match keywords (whole words, any case, emoji too) or
+anything, skip messages with excluded words, ask the person to follow before
+the link (checked with Instagram's `is_user_follow_business`, asked at most 3
+times), ask for an email or phone number (checked, saved on the contact; after
+two bad answers the link goes anyway), send up to 3 link buttons (each through
+`/r/<token>`, which counts the click), send a follow-up if no link was opened,
+answer each person once, and tag contacts. Each automation shows how many
+comments matched, opening DMs went, buttons were tapped, links went, links
+were opened and emails or phones were collected. Contacts are listed and
+download as CSV; the activity page lists every step and why any was skipped.
+
+**What Instagram allows, and so what it does:**
+
+- A comment gets **one private reply**, within 7 days (during the broadcast
+  for Live). That's the opening DM. If Instagram refuses a button in it, the
+  app sends quick replies, then plain text where any reply opens the flow.
+- Everything after that waits until they tap the button or write, and goes
+  only **within 24 hours** of their last message. A follow-up outside that
+  window is skipped and logged, never forced (no message tags).
+- The follow check works only after they've messaged the account, which the
+  opening DM's button makes them do.
+- **Rate limits:** at most `IG_AUTOMATION_HOURLY_LIMIT` comment flows per
+  Instagram account per hour (default 190, under Instagram's limit for
+  automated DMs). More wait in a queue, and so does anything Instagram
+  answers with "slow down". Queued comments and follow-ups run on the next
+  webhook for that account and on `/api/automation-cron`.
+- Each comment and message is handled **once**: Meta's retries are ignored
+  (`mcpx_ig_events`). The account's own comments and its own messages
+  (echoes) never trigger anything.
+
+**Set it up in the Meta app** (the one behind `META_APP_ID`):
+
+1. Login configuration (`META_CONFIG_ID`): besides the permissions above,
+   add **`pages_messaging`** (sending DMs as the Page). The app needs
+   Advanced Access for `instagram_manage_messages`,
+   `instagram_manage_comments`, `pages_messaging` and `pages_manage_metadata`
+   to reach people without a role on the app, and the Human Agent feature
+   is not used. Accounts press Reconnect Instagram afterwards.
+2. **Webhooks**, product Instagram: Callback URL
+   `<DASHBOARD_URL>/api/meta-webhook`, Verify Token = `META_WEBHOOK_VERIFY_TOKEN`.
+   Subscribe the fields **`comments`, `live_comments`, `messages`,
+   `messaging_postbacks`** (and `mentions` if you like; story mentions arrive
+   as `messages`). Deliveries are checked against `X-Hub-Signature-256` with
+   `META_APP_SECRET`; unsigned ones get 401.
+3. The app must be **Live**, with Business Verification, for webhooks from
+   accounts that have no role on it.
+4. Each Instagram account: Settings > Messages and story replies > Message
+   controls > Connected tools > **Allow access to messages**.
+5. In the app: Automation > Instagram > **Turn on automation**. That finds the
+   Page linked to the Instagram account, keeps its Page token (encrypted with
+   `ENCRYPTION_KEY`), turns on the Page's webhooks (`subscribed_apps`) and
+   routes that Instagram account's webhooks to this account. One Instagram
+   account belongs to one app account at a time.
+6. Optional, for follow-ups on time: call `GET /api/automation-cron` every 5
+   to 10 minutes with `Authorization: Bearer <CRON_SECRET>`. Vercel Cron
+   sends that header itself on Pro plans (Hobby runs cron once a day, so use
+   an outside scheduler such as Upstash QStash or cron-job.org there).
+   Without it, follow-ups go out when that Instagram account's next webhook
+   arrives.
+
+Tables: `mcpx_ig_routes`, `mcpx_ig_rules`, `mcpx_ig_events`,
+`mcpx_ig_contacts`, `mcpx_ig_sends`, `mcpx_ig_links`, `mcpx_ig_jobs`
+(`src/automation/schema.ts`), created with the rest. Deleting an account
+deletes its automations, contacts and logs.
+
+The dashboard stays script-free: the builder shows and hides its sections
+with CSS (`:has()`), so the CSP is unchanged except that the builder page
+adds `https://*.cdninstagram.com https://*.fbcdn.net` to `img-src` for post
+thumbnails.
+
 ## Run locally
 
 ```bash
@@ -359,4 +446,7 @@ to the OAuth client.
 | `src/instagramTools.ts`, `src/instagram/` | Instagram tools and Meta's sign-in |
 | `src/metaAdsTools.ts` | Meta Ads tools |
 | `src/dashboard/legal.ts` | Privacy, terms, data deletion and contact pages |
+| `api/meta-webhook.ts`, `api/automation-cron.ts` | Meta's webhook (Web handler, so the raw body can be signature-checked) and the job runner |
+| `src/automation/` | Instagram automation: rules (`rules.ts`), webhook parsing and flows (`engine.ts`), Graph messaging calls (`messenger.ts`), tables (`store.ts`, `schema.ts`), webhook and cron (`webhook.ts`) |
+| `src/dashboard/automation.ts` | The Automation > Instagram pages and `/r/<token>` click tracking |
 | `src/local.ts` | Plain Node server for local runs or a VPS |
