@@ -27,6 +27,20 @@ export interface JobDeps {
   /** Stop starting new work after this time (ms since epoch). */
   deadline: number;
   clock?: () => number;
+  /**
+   * With the queue the job runs in pieces: "collect" fetches the answers that are
+   * ready (free) and lists nothing else; "queue" checks accounts without collecting.
+   * Left out, it does both, as one run.
+   */
+  phase?: "collect" | "queue";
+  /** Only this account (one queued piece). */
+  accountId?: string;
+}
+
+/** The accounts whose AI visibility checks are due today. */
+export async function dueAiVisibilityAccounts(store: AiVisibilityStore): Promise<string[]> {
+  const today = store.today();
+  return (await store.candidates(today, 2000)).filter((s) => isDue(s.lastQueuedDay, s.everyDays, today)).map((s) => s.accountId);
 }
 
 export interface JobSummary {
@@ -185,12 +199,18 @@ export async function runAiVisibility(d: JobDeps): Promise<JobSummary> {
   const clock = d.clock ?? Date.now;
   const summary: JobSummary = { collected: 0, still_pending: 0, accounts_checked: 0, queued: 0, skipped: [], cost_usd: 0, unfinished: false };
 
-  const got = await collect(d, { limit: 500 });
-  summary.collected = got.collected;
-  summary.still_pending = got.pending;
+  if (d.phase !== "queue") {
+    const got = await collect(d, { limit: 500 });
+    summary.collected = got.collected;
+    summary.still_pending = got.pending;
+  }
+  if (d.phase === "collect") {
+    await d.store.purge().catch((e) => console.error("Could not purge old AI visibility checks:", e));
+    return summary;
+  }
 
   const today = d.store.today();
-  const due = (await d.store.candidates(today, 2000)).filter((s) => isDue(s.lastQueuedDay, s.everyDays, today));
+  const due = (await d.store.candidates(today, 2000)).filter((s) => isDue(s.lastQueuedDay, s.everyDays, today) && (!d.accountId || s.accountId === d.accountId));
   for (const s of due) {
     if (clock() >= d.deadline) {
       summary.unfinished = true;
@@ -203,7 +223,7 @@ export async function runAiVisibility(d: JobDeps): Promise<JobSummary> {
       summary.cost_usd = roundCost(summary.cost_usd + r.cost);
     } else if (r.why) summary.skipped.push({ account_id: s.accountId, why: r.why });
   }
-  await d.store.purge().catch((e) => console.error("Could not purge old AI visibility checks:", e));
+  if (!d.phase) await d.store.purge().catch((e) => console.error("Could not purge old AI visibility checks:", e));
   return summary;
 }
 

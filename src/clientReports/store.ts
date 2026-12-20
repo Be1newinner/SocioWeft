@@ -99,10 +99,11 @@ export class ReportStore {
   }
 
   /** Workspaces whose monthly email for `month` hasn't gone yet. */
-  async dueSchedules(month: string, limit = 50): Promise<{ accountId: string; recipients: string[] }[]> {
+  async dueSchedules(month: string, limit = 50, accountId?: string): Promise<{ accountId: string; recipients: string[] }[]> {
+    const lim = Math.max(1, Math.min(500, Math.floor(limit)));
     const rows = await this.q<{ account_id: string; recipients: string }>(
-      `SELECT account_id, recipients FROM mcpx_report_schedule WHERE enabled = true AND (last_sent_month IS NULL OR last_sent_month < $1) ORDER BY updated_at LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`,
-      [month],
+      `SELECT account_id, recipients FROM mcpx_report_schedule WHERE enabled = true AND (last_sent_month IS NULL OR last_sent_month < $1)${accountId ? " AND account_id = $2" : ""} ORDER BY updated_at LIMIT ${lim}`,
+      accountId ? [month, accountId] : [month],
     );
     return rows.map((r) => ({ accountId: r.account_id, recipients: r.recipients.split(",").filter(Boolean) }));
   }

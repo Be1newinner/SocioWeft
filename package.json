@@ -12,12 +12,17 @@
     "start": "tsx --env-file=.env src/local.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:migrate": "tsx --env-file=.env scripts/migrate.ts"
+    "db:migrate": "tsx --env-file=.env scripts/migrate.ts",
+    "qstash:setup": "tsx --env-file=.env scripts/qstash-setup.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@upstash/qstash": "^2.13.0",
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "@vercel/functions": "^3.13.0",
+    "aws4fetch": "^1.0.20",
     "nodemailer": "^7.0.13",
     "pg": "^8.23.1",
     "tsx": "^4.23.16",

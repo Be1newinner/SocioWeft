@@ -51,6 +51,8 @@ export interface RunOptions {
   /** Builds an account's Instagram client from its connections (tests use a fake fetch). */
   clientFor?: ClientFor;
   clock?: () => number;
+  /** Only this account's competitors (one queued piece). */
+  accountId?: string;
 }
 
 export interface RunSummary {
@@ -81,7 +83,7 @@ export async function runDailySnapshots(o: RunOptions): Promise<RunSummary> {
   // An account whose hourly limit runs out is skipped for the rest of the run, across batches.
   const limited = new Set<string>();
   while (clock() < o.deadline) {
-    const due = (await o.competitors.due(o.batch ?? 25)).filter((c) => !seen.has(c.id));
+    const due = (await o.competitors.due(o.batch ?? 25, o.accountId)).filter((c) => !seen.has(c.id));
     if (!due.length) break;
     // One Instagram client per account. One account whose connections can't be read must not stop the others.
     const byAccount = new Map<string, Competitor[]>();
@@ -127,7 +129,7 @@ export async function runDailySnapshots(o: RunOptions): Promise<RunSummary> {
       }
     });
   }
-  summary.unfinished = clock() >= o.deadline && (await o.competitors.due(1)).length > 0;
+  summary.unfinished = clock() >= o.deadline && (await o.competitors.due(1, o.accountId)).length > 0;
   summary.accounts = perAccount.size;
 
   // One line per account in its activity log, not one per competitor.

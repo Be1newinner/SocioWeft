@@ -208,12 +208,12 @@ export async function handleClientReports(d: ClientReportDeps): Promise<boolean>
 }
 
 /** The daily job's part: in the first week of a month, email last month's report to every workspace that asked for it. */
-export async function sendMonthlyReports(o: { store: ExternalStore; workspaces: WorkspaceStore; config: Pick<DashboardConfig, "google" | "meta">; mailer: Mailer | null; now: Date; deadline: number }): Promise<{ sent: number; failed: number }> {
+export async function sendMonthlyReports(o: { store: ExternalStore; workspaces: WorkspaceStore; config: Pick<DashboardConfig, "google" | "meta">; mailer: Mailer | null; now: Date; deadline: number; /** Only this workspace (one queued piece). */ accountId?: string }): Promise<{ sent: number; failed: number }> {
   const out = { sent: 0, failed: 0 };
   if (!o.mailer || o.now.getUTCDate() > 7) return out;
   const reports = new ReportStore(o.store);
   const month = lastMonth(o.now);
-  for (const due of await reports.dueSchedules(month)) {
+  for (const due of await reports.dueSchedules(month, o.accountId ? 1 : 50, o.accountId)) {
     if (Date.now() > o.deadline) break;
     try {
       const { pdf, clientName, monthName } = await buildReportPdf({ ...o, accountId: due.accountId, month });

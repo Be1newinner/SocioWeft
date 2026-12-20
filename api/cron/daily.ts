@@ -1,4 +1,5 @@
 import type { VercelRequest, VercelResponse } from "@vercel/node";
+import { DEFERRED_BODY, deferToQStash } from "../../src/queue/qstash.js";
 import { handleDailyCron } from "../../src/dailyCron.js";
 
 /**
@@ -7,5 +8,9 @@ import { handleDailyCron } from "../../src/dailyCron.js";
  * anything else is refused.
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  if (deferToQStash(req.url)) {
+    res.status(200).json(DEFERRED_BODY);
+    return;
+  }
   await handleDailyCron(req, res);
 }

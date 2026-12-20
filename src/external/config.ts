@@ -3,6 +3,7 @@ import { attachDatabasePool } from "@vercel/functions";
 import { Pool } from "pg";
 import type { MetaApp } from "../instagram/graph.js";
 import { MemoryRedis, UpstashRedis, type Redis } from "./redis.js";
+import { UpstashLimiter } from "./ratelimit.js";
 import { ExternalStore, Sealer } from "./store.js";
 
 /**
@@ -96,5 +97,7 @@ export function openStore(env: NodeJS.ProcessEnv = process.env): ExternalStore {
     redis = new MemoryRedis();
   }
   if (!key) warnOnce("ENCRYPTION_KEY isn't set: using a throwaway key, so saved connections can't be read after a restart.");
-  return new ExternalStore(openPool(dbUrl), redis, new Sealer(key || randomBytes(32).toString("hex")));
+  const sealer = new Sealer(key || randomBytes(32).toString("hex"));
+  // Rate limits through Upstash Ratelimit when Upstash is set; otherwise counted in memory.
+  return url && token ? new ExternalStore(openPool(dbUrl), redis, sealer, undefined, new UpstashLimiter(url, token)) : new ExternalStore(openPool(dbUrl), redis, sealer);
 }

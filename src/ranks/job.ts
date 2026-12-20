@@ -72,8 +72,8 @@ export async function checkAccount(o: { store: ExternalStore; ranks: RankStore; 
 }
 
 /** The daily job: every account's keywords not yet tried today, within the time budget. */
-export async function runDailyRanks(o: { store: ExternalStore; ranks: RankStore; http: SeoHttp; deadline: number }): Promise<CheckResult & { accounts: number; left: number }> {
-  const due = await o.ranks.due();
+export async function runDailyRanks(o: { store: ExternalStore; ranks: RankStore; http: SeoHttp; deadline: number; /** Only this account (one queued piece). */ accountId?: string }): Promise<CheckResult & { accounts: number; left: number }> {
+  const due = await o.ranks.due(2000, o.accountId);
   const total: CheckResult & { accounts: number; left: number } = { checked: 0, failed: 0, costUsd: 0, accounts: 0, left: 0 };
   for (const { accountId, keywords } of due) {
     if (Date.now() > o.deadline) break;
@@ -84,7 +84,7 @@ export async function runDailyRanks(o: { store: ExternalStore; ranks: RankStore;
     total.costUsd += r.costUsd;
   }
   // Anything not reached is tried on the next run.
-  total.left = (await o.ranks.due()).reduce((t, a) => t + a.keywords.length, 0);
+  total.left = (await o.ranks.due(2000, o.accountId)).reduce((t, a) => t + a.keywords.length, 0);
   total.costUsd = Number(total.costUsd.toFixed(4));
   return total;
 }

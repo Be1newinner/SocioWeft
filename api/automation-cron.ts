@@ -1,5 +1,6 @@
 import { handleAutomationCron, readAutomationConfig } from "../src/automation/webhook.js";
 import { deps } from "../src/handler.js";
+import { DEFERRED_BODY, deferToQStash } from "../src/queue/qstash.js";
 
 /**
  * Vercel function at /api/automation-cron: runs due follow-ups and comments
@@ -7,6 +8,7 @@ import { deps } from "../src/handler.js";
  * `Authorization: Bearer <CRON_SECRET>` (Vercel Cron sends that header itself).
  */
 export async function GET(request: Request): Promise<Response> {
+  if (deferToQStash(request.url)) return new Response(JSON.stringify(DEFERRED_BODY), { status: 200, headers: { "content-type": "application/json", "cache-control": "no-store" } });
   let d;
   try {
     d = deps();

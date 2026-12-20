@@ -141,23 +141,31 @@ async function pool<T>(items: T[], stop: () => boolean, work: (item: T) => Promi
   return items.length - next;
 }
 
+/** The accounts with a weekly report or SEO checks due now (the queue makes one piece per account). */
+export async function dueReportAccounts(d: JobDeps, accountId?: string): Promise<{ weekly: string[]; alerts: string[] }> {
+  const now = d.now?.() ?? new Date();
+  const weekly: string[] = [];
+  for (const id of await d.store.dueReports("weekly", new Date(now.getTime() - WEEKLY_GAP_MS), 1000)) {
+    if (accountId && id !== accountId) continue;
+    if (weeklyDue((await d.store.reports(id)).settings.weekly.weekday, now)) weekly.push(id);
+  }
+  const alerts = (await d.store.dueReports("alerts", new Date(now.getTime() - ALERTS_GAP_MS), 1000)).filter((id) => !accountId || id === accountId);
+  return { weekly, alerts };
+}
+
 /**
  * One run of the job. `budgetMs` is how long it may keep starting accounts;
  * PageSpeed (10 to 40 seconds a page) is left out for accounts started near the end.
  */
-export async function runDue(d: JobDeps, budgetMs: number): Promise<RunSummary> {
+export async function runDue(d: JobDeps, budgetMs: number, /** Only this account (one queued piece). */ accountId?: string): Promise<RunSummary> {
   const started = Date.now();
   const left = () => budgetMs - (Date.now() - started);
-  const now = d.now?.() ?? new Date();
   const summary: RunSummary = { reports: { sent: 0, failed: 0 }, alerts: { checked: 0, sent: 0, failed: 0 }, left: 0 };
 
   // Weekly reports: due on the account's chosen day (UTC), once a week. A report a run
   // couldn't reach (out of time, or a missed run) is still sent on the next CATCH_UP_DAYS days;
   // the 5-day gap since the last send stops it going twice.
-  const dueWeekly: string[] = [];
-  for (const id of await d.store.dueReports("weekly", new Date(now.getTime() - WEEKLY_GAP_MS), 1000)) {
-    if (weeklyDue((await d.store.reports(id)).settings.weekly.weekday, now)) dueWeekly.push(id);
-  }
+  const { weekly: dueWeekly, alerts: dueAlerts } = await dueReportAccounts(d, accountId);
   summary.left += await pool(dueWeekly, () => left() <= 0, async (id) => {
     const r = await sendWeeklyReport(d, id);
     // Stamped either way, so a failing account doesn't block the others or retry all day.
@@ -166,7 +174,6 @@ export async function runDue(d: JobDeps, budgetMs: number): Promise<RunSummary> 
     else summary.reports.failed++;
   });
 
-  const dueAlerts = await d.store.dueReports("alerts", new Date(now.getTime() - ALERTS_GAP_MS), 1000);
   summary.left += await pool(dueAlerts, () => left() <= 0, async (id) => {
     try {
       const r = await runAccountAlerts(d, id, left() < 70_000);

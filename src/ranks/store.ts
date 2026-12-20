@@ -173,10 +173,13 @@ export class RankStore {
 
   // ---------- For the daily job ----------
   /** Keywords not tried yet today, grouped by account. */
-  async due(limit = 2000): Promise<{ accountId: string; keywords: TrackedKeyword[] }[]> {
+  async due(limit = 2000, accountId?: string): Promise<{ accountId: string; keywords: TrackedKeyword[] }[]> {
+    const lim = Math.max(1, Math.min(5000, Math.floor(limit)));
     const rows = await this.q<KeywordRow & { account_id: string }>(
-      `SELECT * FROM mcpx_rank_keywords WHERE attempted_day IS NULL OR attempted_day < $1 ORDER BY created_at LIMIT ${Math.max(1, Math.min(5000, Math.floor(limit)))}`,
-      [this.today()],
+      accountId
+        ? `SELECT * FROM mcpx_rank_keywords WHERE (attempted_day IS NULL OR attempted_day < $1) AND account_id = $2 ORDER BY created_at LIMIT ${lim}`
+        : `SELECT * FROM mcpx_rank_keywords WHERE attempted_day IS NULL OR attempted_day < $1 ORDER BY created_at LIMIT ${lim}`,
+      accountId ? [this.today(), accountId] : [this.today()],
     );
     const by = new Map<string, TrackedKeyword[]>();
     for (const r of rows) by.set(r.account_id, [...(by.get(r.account_id) ?? []), toKeyword(r)]);

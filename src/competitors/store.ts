@@ -181,14 +181,25 @@ export class CompetitorStore {
   }
 
   /** Competitors not yet tried today (UTC), oldest first: the daily job's next batch. */
-  async due(limit: number): Promise<Competitor[]> {
+  async due(limit: number, accountId?: string): Promise<Competitor[]> {
     const today = `${dayOf(this.now())}T00:00:00.000Z`;
+    const lim = Math.max(1, Math.min(500, Math.floor(limit)));
     return (
       await this.q<CompetitorRow>(
-        `SELECT ${COLS} FROM mcpx_competitors WHERE (last_attempt_at IS NULL OR last_attempt_at < $1) AND NOT ${disabledAccount("account_id")} ORDER BY (last_attempt_at IS NOT NULL), last_attempt_at, added_at, id LIMIT ${Math.max(1, Math.min(500, Math.floor(limit)))}`,
-        [today],
+        `SELECT ${COLS} FROM mcpx_competitors WHERE (last_attempt_at IS NULL OR last_attempt_at < $1) AND NOT ${disabledAccount("account_id")}${accountId ? " AND account_id = $2" : ""} ORDER BY (last_attempt_at IS NOT NULL), last_attempt_at, added_at, id LIMIT ${lim}`,
+        accountId ? [today, accountId] : [today],
       )
     ).map(competitor);
+  }
+
+  /** The accounts with a competitor not yet tried today (the queue makes one piece per account). */
+  async dueAccounts(limit = 1000): Promise<string[]> {
+    const today = `${dayOf(this.now())}T00:00:00.000Z`;
+    const rows = await this.q<{ account_id: string }>(
+      `SELECT DISTINCT account_id FROM mcpx_competitors WHERE (last_attempt_at IS NULL OR last_attempt_at < $1) AND NOT ${disabledAccount("account_id")} LIMIT ${Math.max(1, Math.min(5000, Math.floor(limit)))}`,
+      [today],
+    );
+    return rows.map((r) => r.account_id);
   }
 
   /** Saves today's snapshot (replacing an earlier one from today) and the latest posts. */

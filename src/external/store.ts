@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Redis } from "./redis.js";
+import { CounterLimiter, type RateLimiter } from "./ratelimit.js";
 import { normalizeSettings, type ReportSettings, type ReportState } from "../reports/settings.js";
 import { disabledAccount, SCHEMA } from "./schema.js";
 
@@ -23,7 +24,6 @@ export interface Db {
 
 const RK = {
   once: (kind: string, hash: string) => `mcpx:once:${kind}:${hash}`,
-  limit: (key: string) => `mcpx:limit:${key}`,
 };
 
 /** The log keeps this many entries per account, newest first. */
@@ -193,6 +193,8 @@ export class ExternalStore {
     private readonly redis: Redis,
     private readonly sealer: Sealer,
     private readonly now: () => Date = () => new Date(),
+    /** Upstash Ratelimit on Vercel; by default a counter in `redis` (tests, local runs). */
+    private readonly limiter: RateLimiter = new CounterLimiter(redis),
   ) {}
 
   /** The database (its queries run after the tables exist), sealer and clock, for stores that sit beside this one (Instagram automation). */
@@ -624,15 +626,17 @@ export class ExternalStore {
     if ((await this.redis.cmd<string | null>(["GET", key])) === token) await this.redis.cmd(["DEL", key]);
   }
 
-  // ---------- Rate limits (Redis: counters that expire by themselves) ----------
+  /**
+   * True the first time `value` is seen within `seconds` (Redis SET NX): the
+   * job endpoint refuses a QStash signature it has already accepted (a replay).
+   */
+  async firstSeen(kind: string, value: string, seconds: number): Promise<boolean> {
+    return (await this.redis.cmd(["SET", RK.once(kind, hash(value)), "1", "NX", "EX", seconds])) === "OK";
+  }
+
+  // ---------- Rate limits (Upstash Ratelimit; see ratelimit.ts) ----------
   /** Counts one attempt; true while under `max` attempts in `windowSeconds`. */
   async underLimit(key: string, max: number, windowSeconds: number): Promise<boolean> {
-    const k = RK.limit(key);
-    const n = await this.redis.cmd<number>(["INCR", k]);
-    // INCR and EXPIRE are two calls: if the EXPIRE after the first INCR was lost
-    // (a crash or a Redis error), the counter would never expire and lock the key
-    // out for good. Over the limit, make sure it has a lifetime.
-    if (n === 1 || (n > max && (await this.redis.cmd<number>(["TTL", k])) === -1)) await this.redis.cmd(["EXPIRE", k, windowSeconds]);
-    return n <= max;
+    return this.limiter.hit(key, max, windowSeconds);
   }
 }
