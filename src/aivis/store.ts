@@ -1,3 +1,4 @@
+import { disabledAccount } from "../external/schema.js";
 import { randomBytes } from "node:crypto";
 import { MARKET_NAMES, type Market } from "../dataforseo/client.js";
 import type { Db, ExternalStore } from "../external/store.js";
@@ -313,7 +314,7 @@ export class AiVisibilityStore {
   /** Accounts with tracking on that haven't been checked today, oldest first. */
   async candidates(today: string, limit: number): Promise<Settings[]> {
     const rows = await this.q<SettingsRow>(
-      `SELECT * FROM mcpx_aivis_settings WHERE enabled = true AND (last_queued_day IS NULL OR last_queued_day < $1) ORDER BY COALESCE(last_queued_day, '') ASC LIMIT $2`,
+      `SELECT * FROM mcpx_aivis_settings WHERE enabled = true AND (last_queued_day IS NULL OR last_queued_day < $1) AND NOT ${disabledAccount("account_id")} ORDER BY COALESCE(last_queued_day, '') ASC LIMIT $2`,
       [today, limit],
     );
     return rows.map(toSettings);

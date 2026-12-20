@@ -5,7 +5,10 @@ import type { AddressInfo } from "node:net";
 import { newDb as newPgMem } from "pg-mem";
 import { handleAutomationCron, handleMetaWebhook, type AutomationConfig } from "../src/automation/webhook.js";
 import { ScheduleInboxStore } from "../src/automation/scheduleInboxStore.js";
+import { AiVisibilityStore } from "../src/aivis/store.js";
 import { CompetitorStore } from "../src/competitors/store.js";
+import { defaultSettings } from "../src/reports/settings.js";
+import { SiteStore } from "../src/site/store.js";
 import { cronAuthorized, cronRefusal } from "../src/cronAuth.js";
 import { checkPassword, hashPassword, makeSession, NEXT_COOKIE, SESSION_COOKIE } from "../src/dashboard/auth.js";
 import { handleDashboard, type Form } from "../src/dashboard/handler.js";
@@ -288,5 +291,37 @@ describe("store isolation for scheduled posts", () => {
     expect(await posts.cancelPost(b.id, p.id)).toBe(false);
     expect(await posts.publishNow(b.id, p.id)).toBe(false);
     expect(await posts.cancelPost(a.id, p.id)).toBe(true);
+  });
+});
+
+describe("accounts the owner disabled", () => {
+  it("drop out of every background job: posts, competitors, AI visibility, reports", async () => {
+    const store = newStore();
+    const a = (await store.createAccount("a@x.io", { verified: true }))!;
+    const b = (await store.createAccount("b@x.io", { verified: true }))!;
+    const posts = new ScheduleInboxStore(store);
+    const competitors = new CompetitorStore(store);
+    const aiv = new AiVisibilityStore(store);
+    const soon = new Date(Date.now() + 60_000).toISOString();
+    for (const acct of [a, b]) {
+      await posts.addPost(acct.id, { igUserId: `ig-${acct.id}`, igUsername: "x", kind: "image", media: [{ type: "image", url: "https://cdn.example.org/a.jpg" }], caption: "hi", shareToFeed: true, publishAt: soon, timeZone: "UTC" } as never);
+      await competitors.add(acct.id, "rival");
+      await aiv.saveSettings(acct.id, { engines: ["chatgpt"], everyDays: 1, market: "india", brandNames: ["X"], competitors: [], monthlyCapUsd: null });
+      await aiv.setEnabled(acct.id, true);
+      await store.saveReportSettings(acct.id, { ...defaultSettings(), weekly: { enabled: true, weekday: 1 }, alerts: { ...defaultSettings().alerts, enabled: true } }, acct.email);
+    }
+    const accountsIn = async () => ({
+      posts: new Set((await posts.duePosts(3600)).map((p) => p.accountId)),
+      competitors: new Set((await competitors.due(50)).map((c) => c.accountId)),
+      aivis: new Set((await aiv.candidates("2999-01-01", 50)).map((x) => x.accountId)),
+      weekly: new Set(await store.dueReports("weekly", new Date(), 50)),
+      alerts: new Set(await store.dueReports("alerts", new Date(), 50)),
+    });
+    for (const set of Object.values(await accountsIn())) expect([...set].sort()).toEqual([a.id, b.id].sort());
+    await new SiteStore(store).disableAccount(b.id, "owner@x.io", "spam");
+    expect(await store.disabled(b.id)).toBe(true);
+    for (const [job, set] of Object.entries(await accountsIn())) expect([...set], job).toEqual([a.id]);
+    await new SiteStore(store).enableAccount(b.id);
+    expect((await accountsIn()).competitors.has(b.id)).toBe(true);
   });
 });

@@ -260,7 +260,7 @@ export function readContact(f: Record<string, string>): { ok: true; message: str
   const phone = (f.phone ?? "").trim();
   if (message.length < 10) return { ok: false, error: "Please write a little more (at least 10 characters)." };
   if (message.length > 5000) return { ok: false, error: "Please keep the message under 5,000 characters." };
-  if (email.length > 200 || !/^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[a-z]{2,}$/i.test(email)) return { ok: false, error: "Enter a valid email address so we can reply." };
+  if (email.length > 200 || !/^[a-z0-9._%+-]{1,64}@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/i.test(email)) return { ok: false, error: "Enter a valid email address so we can reply." };
   if (phone && !/^\+?[0-9 ()-]{6,25}$/.test(phone)) return { ok: false, error: "Enter the phone number with digits, spaces, +, - or brackets only, or leave it empty." };
   return { ok: true, message, email, phone: phone || null };
 }

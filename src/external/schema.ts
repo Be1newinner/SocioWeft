@@ -92,6 +92,17 @@ export const SCHEMA = [
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_access_idx ON mcpx_oauth_grants (access_hash)`,
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_refresh_idx ON mcpx_oauth_grants (refresh_hash)`,
   `CREATE INDEX IF NOT EXISTS mcpx_oauth_grants_prev_idx ON mcpx_oauth_grants (prev_refresh_hash)`,
+  // Accounts the owner disabled (the admin panel, src/site/store.ts, writes it). Here too, so every
+  // background job can skip them even before the site's own tables were first used.
+  `CREATE TABLE IF NOT EXISTS mcpx_site_account_flags (
+    account_id   TEXT PRIMARY KEY,
+    disabled_at  TIMESTAMPTZ NOT NULL,
+    disabled_by  TEXT NOT NULL,
+    reason       TEXT
+  )`,
   // Instagram automation (src/automation/schema.ts).
   ...AUTOMATION_SCHEMA,
 ];
+
+/** SQL that is true when the account in `column` was disabled by the owner. Background jobs skip those. */
+export const disabledAccount = (column: string) => `${column} IN (SELECT account_id FROM mcpx_site_account_flags)`;

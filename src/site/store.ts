@@ -59,12 +59,7 @@ export const SITE_SCHEMA = [
     value       TEXT NOT NULL,
     updated_at  TIMESTAMPTZ NOT NULL
   )`,
-  `CREATE TABLE IF NOT EXISTS mcpx_site_account_flags (
-    account_id   TEXT PRIMARY KEY,
-    disabled_at  TIMESTAMPTZ NOT NULL,
-    disabled_by  TEXT NOT NULL,
-    reason       TEXT
-  )`,
+  // mcpx_site_account_flags lives in the core schema (src/external/schema.ts), created before these.
   `CREATE TABLE IF NOT EXISTS mcpx_admin_log (
     id       TEXT PRIMARY KEY,
     at       TIMESTAMPTZ NOT NULL,

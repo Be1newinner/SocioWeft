@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { Redis } from "./redis.js";
 import { normalizeSettings, type ReportSettings, type ReportState } from "../reports/settings.js";
-import { SCHEMA } from "./schema.js";
+import { disabledAccount, SCHEMA } from "./schema.js";
 
 /**
  * Everything the external MCP keeps, never in the admin panel's database:
@@ -439,6 +439,11 @@ export class ExternalStore {
     await this.q(`UPDATE mcpx_oauth_grants SET revoked_at = $3 WHERE (access_hash = $1 OR refresh_hash = $1) AND client_id = $2 AND revoked_at IS NULL`, [h, clientId, this.at()]);
   }
 
+  /** True when the owner disabled this account in the admin panel: no sign-in, no tools, no background jobs. */
+  async disabled(accountId: string): Promise<boolean> {
+    return (await this.q(`SELECT account_id FROM mcpx_site_account_flags WHERE account_id = $1`, [accountId])).length > 0;
+  }
+
   // ---------- Switch ----------
   async setEnabled(id: string, enabled: boolean, by: string): Promise<void> {
     await this.q(`UPDATE mcpx_accounts SET enabled = $2, enabled_at = $3 WHERE id = $1`, [id, enabled, this.at()]);
@@ -575,7 +580,7 @@ export class ExternalStore {
     const [flag, stamp] = kind === "weekly" ? ["weekly_enabled", "report_sent_at"] : ["alerts_enabled", "alerts_checked_at"];
     const rows = await this.q<{ account_id: string; at: unknown }>(
       `SELECT r.account_id, r.${stamp} AS at FROM mcpx_reports r JOIN mcpx_accounts a ON a.id = r.account_id
-       WHERE a.verified = true AND r.${flag} = true AND (r.${stamp} IS NULL OR r.${stamp} < $1)`,
+       WHERE a.verified = true AND r.${flag} = true AND (r.${stamp} IS NULL OR r.${stamp} < $1) AND NOT ${disabledAccount("r.account_id")}`,
       [before.toISOString()],
     );
     const t = (v: unknown) => (v ? Date.parse(iso(v)!) : 0);

@@ -218,7 +218,7 @@ export function pageEditPage(v: PageForm, preview?: string): string {
   ${v.fromBuiltin ? `<p class="alert ok" style="margin-top:12px">This is the built-in text, turned into Markdown. Nothing changes on the site until you save.</p>` : ""}
   <div class="grid2"><form method="post" action="/admin/pages/save" class="stack">
     <input type="hidden" name="builtin" value="${v.builtin ? "1" : ""}">
-    ${v.isNew ? `<label class="field"><span>Address <span class="hint">(/pages/…, letters, digits and dashes)</span></span><input name="slug" maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${esc(v.slug)}" required></label>` : `<input type="hidden" name="slug" value="${esc(v.slug)}">`}
+    ${v.isNew ? `<input type="hidden" name="new" value="1">` : ""}${v.isNew ? `<label class="field"><span>Address <span class="hint">(/pages/…, letters, digits and dashes)</span></span><input name="slug" maxlength="80" pattern="[a-z0-9]+(-[a-z0-9]+)*" value="${esc(v.slug)}" required></label>` : `<input type="hidden" name="slug" value="${esc(v.slug)}">`}
     <label class="field"><span>Title</span><input name="title" maxlength="120" value="${esc(v.title)}" required></label>
     <label class="field"><span>Description <span class="hint">(under the title and in search results)</span></span><input name="description" maxlength="200" value="${esc(v.description)}"></label>
     <label class="field"><span>Text</span><textarea class="code" name="body" maxlength="100000" required>${esc(v.body)}</textarea></label>
@@ -253,7 +253,7 @@ export function messagePage(m: Message): string {
   return `${head(`Message from ${m.email}`, `Sent ${when(m.createdAt)}.`, `<a class="btn" href="/admin/messages">All messages</a>`)}
   <section class="box" style="margin-top:18px"><dl style="display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:0"><dt class="soft">Email</dt><dd style="margin:0">${esc(m.email)}</dd><dt class="soft">Phone</dt><dd style="margin:0">${esc(m.phone ?? "Not given")}</dd></dl>
     <div class="msg">${esc(m.message)}</div>
-    <div class="row"><a class="btn primary" href="mailto:${esc(m.email)}?subject=${subject}">Reply by email</a>
+    <div class="row"><a class="btn primary" href="mailto:${esc(encodeURIComponent(m.email).replace(/%40/g, "@"))}?subject=${subject}">Reply by email</a>
       <form method="post" action="/admin/messages/${esc(m.id)}/${m.readAt ? "unread" : "read"}"><button class="btn" type="submit">Mark as ${m.readAt ? "unread" : "read"}</button></form>
       <form method="post" action="/admin/messages/${esc(m.id)}/delete"><button class="btn danger" type="submit">Delete</button></form></div></section>`;
 }
