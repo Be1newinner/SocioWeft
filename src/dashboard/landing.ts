@@ -84,7 +84,7 @@ export const SERVICES: Service[] = [
   {
     name: "DataForSEO",
     color: "#f5c451",
-    what: "Keyword volume, ideas, difficulty and intent, live SERPs, rank checks, competitors and keyword gaps, top pages, Google Trends, backlinks, Business Profiles, brand mentions, and whether AI answers mention you.",
+    what: "Keyword volume, ideas, difficulty and intent, live SERPs, rank checks, competitors and keyword gaps, top pages, Google Trends, backlinks, Business Profiles, brand mentions, whether AI answers mention you, and daily AI visibility tracking with history.",
     tools: [
       "keyword_volume",
       "keyword_ideas",
@@ -106,6 +106,8 @@ export const SERVICES: Service[] = [
       "brand_mentions",
       "ai_answer_check",
       "ai_answer_results",
+      "ai_visibility",
+      "ai_visibility_prompts",
       "dataforseo_account",
       "dataforseo_find_location",
     ],

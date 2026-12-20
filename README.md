@@ -4,7 +4,7 @@ A web app anyone can sign up for, and an MCP server for Claude. Each account
 connects **its own** Google Search Console and Analytics, Bing Webmaster
 Tools, Microsoft Clarity, DataForSEO, PageSpeed and Instagram (with Meta
 Ads on the same sign-in), sets its website, makes connector tokens, and then
-uses 86 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
+uses 88 tools from Claude on its own data. Visitors who aren't signed in see a public landing page at `/` (always
 at `/about`, `src/dashboard/landing.ts`) listing every service and tool and
 the free Claude skills at https://github.com/shipsar/claude_skills. Anyone
 can also open `/privacy`, `/terms`, `/data-deletion` (the data deletion
@@ -522,7 +522,7 @@ to the OAuth client.
 | `api/mcp.ts` | Vercel function for `/mcp` |
 | `api/dashboard.ts` | Vercel function for the web app (every other path; the rewrite passes `?route=`) |
 | `src/handler.ts` | Token → account, the account's tool settings, stateless Streamable HTTP transport |
-| `src/tools.ts` | Builds the server with all 86 tools |
+| `src/tools.ts` | Builds the server with all 88 tools |
 | `src/gate.ts` | The account's switch, website check and activity log before every outside call |
 | `src/external/store.ts` | Accounts, tokens, switch, log, encrypted connections (Postgres); rate limits and one-time links (Redis) |
 | `src/external/schema.ts`, `scripts/migrate.ts` | The `mcpx_*` tables, and `pnpm db:migrate` |
