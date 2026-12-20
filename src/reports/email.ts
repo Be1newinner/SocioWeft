@@ -27,7 +27,7 @@ export function change(m: Metric): string {
   return `${d > 0 ? "up" : "down"} ${Math.abs(pct) >= 10 ? Math.round(Math.abs(pct)) : Math.abs(pct).toFixed(1)}%`;
 }
 
-export function reportEmail(r: WeeklyReport, dashboardUrl: string | null): { subject: string; text: string } {
+export function reportEmail(r: WeeklyReport, dashboardUrl: string | null, unsubscribeUrl?: string): { subject: string; text: string } {
   const out: string[] = [`Your weekly report for ${r.site}`, "Each number is compared with the week before.", ""];
   for (const s of r.sections) {
     out.push(s.subtitle ? `${s.title} (${s.subtitle})` : s.title);
@@ -44,7 +44,7 @@ export function reportEmail(r: WeeklyReport, dashboardUrl: string | null): { sub
     for (const l of s.lines ?? []) out.push(`  ${l}`);
     out.push("");
   }
-  out.push(...footer(dashboardUrl, "the weekly report"));
+  out.push(...footer(dashboardUrl, "the weekly report", unsubscribeUrl));
   return { subject: `Weekly report for ${r.site}`, text: out.join("\n") };
 }
 
@@ -59,19 +59,19 @@ const HEADINGS: Record<Alert["kind"], string> = {
   pagespeed: "PageSpeed scores that slipped (mobile)",
 };
 
-export function alertEmail(site: string, alerts: Alert[], dashboardUrl: string | null): { subject: string; text: string } {
+export function alertEmail(site: string, alerts: Alert[], dashboardUrl: string | null, unsubscribeUrl?: string): { subject: string; text: string } {
   const out: string[] = [`New SEO alerts for ${site}`, ""];
   for (const kind of ["indexing", "rankings", "pagespeed"] as const) {
     const list = alerts.filter((a) => a.kind === kind);
     if (!list.length) continue;
     out.push(HEADINGS[kind], ...list.map((a) => `  - ${a.text}`), "");
   }
-  out.push("Each alert is sent once; you'll hear again only if it changes.", "", ...footer(dashboardUrl, "these alerts or change their thresholds"));
+  out.push("Each alert is sent once; you'll hear again only if it changes.", "", ...footer(dashboardUrl, "these alerts or change their thresholds", unsubscribeUrl));
   const n = alerts.length;
   return { subject: `${n} new SEO ${n === 1 ? "alert" : "alerts"} for ${site}`, text: out.join("\n") };
 }
 
-function footer(dashboardUrl: string | null, what: string): string[] {
+function footer(dashboardUrl: string | null, what: string, unsubscribeUrl?: string): string[] {
   const where = dashboardUrl ? `${dashboardUrl}/settings#reports` : "Settings on your SocioWeft account";
-  return [`To switch off ${what}, open Reports & alerts at ${where}.`];
+  return [`To switch off ${what}, open Reports & alerts at ${where}.`, ...(unsubscribeUrl ? [`Or unsubscribe with one click, no sign-in needed: ${unsubscribeUrl}`] : [])];
 }

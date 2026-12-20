@@ -2,7 +2,7 @@ import nodemailer from "nodemailer";
 
 /** Sends the app's own emails: confirm your email, reset your password, contact form messages. */
 export interface Mailer {
-  send(to: string, subject: string, text: string, opts?: { replyTo?: string; attachments?: MailAttachment[] }): Promise<void>;
+  send(to: string, subject: string, text: string, opts?: { replyTo?: string; attachments?: MailAttachment[]; headers?: Record<string, string> }): Promise<void>;
 }
 
 /** A file sent with an email (the client reports' PDF). */
@@ -33,7 +33,7 @@ export function openMailer(env: NodeJS.ProcessEnv = process.env): Mailer | null 
     const from = env.MAIL_FROM?.trim() || SMTP_USER;
     return {
       send: async (to, subject, text, opts) =>
-        void (await transport.sendMail({ from, to, subject, text, ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}), ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}) })),
+        void (await transport.sendMail({ from, to, subject, text, ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}), ...(opts?.attachments?.length ? { attachments: opts.attachments } : {}), ...(opts?.headers ? { headers: opts.headers } : {}) })),
     };
   }
   if (env.VERCEL) return null;

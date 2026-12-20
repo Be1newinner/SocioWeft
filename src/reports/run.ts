@@ -5,6 +5,7 @@ import { defaultHttp, type SeoHttp } from "../seo/http.js";
 import { checkAlerts } from "./alerts.js";
 import { collectWeekly, sourcesFor, type ReportSources } from "./collect.js";
 import { alertEmail, reportEmail } from "./email.js";
+import { unsubscribeFor } from "./unsubscribe.js";
 import { WorkspaceStore } from "../workspaces/store.js";
 
 /**
@@ -68,8 +69,9 @@ export async function sendWeeklyReport(d: JobDeps, accountId: string, opts: { ma
   try {
     const report = await collectWeekly(sources(d, await d.store.connections(accountId)), now);
     if (report.sections.every((s) => s.problem)) return fail("Nothing to report yet: connect Google or Instagram first.");
-    const mail = reportEmail(report, d.config.publicUrl);
-    await d.mailer.send(to, mail.subject, mail.text);
+    const unsub = unsubscribeFor(d.config, { accountId, kind: "weekly", email: "" });
+    const mail = reportEmail(report, d.config.publicUrl, unsub?.url);
+    await d.mailer.send(to, mail.subject, mail.text, unsub ? { headers: unsub.headers } : undefined);
     const missing = report.sections.filter((s) => s.problem).map((s) => s.title);
     await d.store.log(accountId, { who: WHO, tool: null, resource: "reports", target, outcome: "applied", params: { to, ...(missing.length ? { left_out: missing } : {}) } });
     return { ok: true };
@@ -100,11 +102,12 @@ export async function runAccountAlerts(d: JobDeps, accountId: string, skipSlow =
     return { sent: 0, error: "no mailer" };
   }
   const site = s.site ? new URL(s.site).hostname : "your website";
-  const mail = alertEmail(site, result.alerts, d.config.publicUrl);
+  const unsub = unsubscribeFor(d.config, { accountId, kind: "alerts", email: "" });
+  const mail = alertEmail(site, result.alerts, d.config.publicUrl, unsub?.url);
   const to = await mailTo(d, accountId);
   try {
     if (!to) throw new Error("No email address to send this workspace's alerts to.");
-    await d.mailer.send(to, mail.subject, mail.text);
+    await d.mailer.send(to, mail.subject, mail.text, unsub ? { headers: unsub.headers } : undefined);
   } catch (e) {
     // The old state is kept, so the same alerts are tried again at the next check.
     await d.store.saveAlertState(accountId, row.state);

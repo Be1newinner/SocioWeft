@@ -418,6 +418,45 @@ describe("client report helpers", () => {
   });
 });
 
+describe("monthly report emails: once only, one per address, with unsubscribe", () => {
+  const setup = async () => {
+    const store = newStore();
+    const a = (await store.createAccount("boss@agency.com", { verified: true }))!;
+    await new ReportStore(store).saveSchedule(a.id, ["client@acme.io", "ceo@acme.io"], true);
+    const mail: { to: string; text: string; headers?: Record<string, string> }[] = [];
+    const mailer: Mailer = { send: async (to, _s, text, opts) => void mail.push({ to, text, headers: opts?.headers }) };
+    const run = () =>
+      sendMonthlyReports({ store, workspaces: new WorkspaceStore(store), config: { google: null, meta: null, publicUrl: "https://app.example.org", sessionSecret: SECRET }, mailer, now: new Date("2026-12-01T02:00:00Z"), deadline: Date.now() + 30_000 });
+    return { store, a, mail, run };
+  };
+
+  it("sends each address its own email, with a one-click unsubscribe header and link", async () => {
+    const { mail, run } = await setup();
+    expect(await run()).toEqual({ sent: 1, failed: 0 });
+    expect(mail.map((m) => m.to)).toEqual(["client@acme.io", "ceo@acme.io"]);
+    for (const m of mail) {
+      expect(m.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+      const url = m.headers!["List-Unsubscribe"].slice(1, -1);
+      expect(url).toMatch(/^https:\/\/app\.example\.org\/unsubscribe\?t=/);
+      expect(m.text).toContain(url);
+    }
+    expect(mail[0].headers!["List-Unsubscribe"]).not.toBe(mail[1].headers!["List-Unsubscribe"]);
+  });
+
+  it("doesn't send twice when two runs overlap, or after a run was cut off once it had started", async () => {
+    const { store, a, mail, run } = await setup();
+    const [x, y] = await Promise.all([run(), run()]);
+    expect(x.sent + y.sent).toBe(1);
+    expect(mail).toHaveLength(2);
+    // A run that died after taking the month (and maybe sending): the next one sends nothing.
+    await new ReportStore(store).saveSchedule(a.id, ["client@acme.io"], true);
+    const fresh = await setup();
+    expect(await new ReportStore(fresh.store).claimMonth(fresh.a.id, "2026-11")).toBe(true);
+    expect(await fresh.run()).toEqual({ sent: 0, failed: 0 });
+    expect(fresh.mail).toHaveLength(0);
+  });
+});
+
 describe("rank tracker", () => {
   it("checks keywords with the account's DataForSEO, once a day, and adds up movement", async () => {
     const store = newStore();

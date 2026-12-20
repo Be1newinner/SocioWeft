@@ -8,6 +8,9 @@ import { ScheduleInboxStore } from "../src/automation/scheduleInboxStore.js";
 import { AiVisibilityStore } from "../src/aivis/store.js";
 import { CompetitorStore } from "../src/competitors/store.js";
 import { defaultSettings } from "../src/reports/settings.js";
+import { alertEmail } from "../src/reports/email.js";
+import { readUnsubscribeToken, unsubscribeFor, unsubscribeToken } from "../src/reports/unsubscribe.js";
+import { ReportStore } from "../src/clientReports/store.js";
 import { SiteStore } from "../src/site/store.js";
 import { cronAuthorized, cronRefusal } from "../src/cronAuth.js";
 import { checkPassword, hashPassword, makeSession, NEXT_COOKIE, SESSION_COOKIE } from "../src/dashboard/auth.js";
@@ -270,6 +273,49 @@ describe("web app: accounts, sessions and forms", () => {
     expect(page).toContain("&lt;img src=x onerror=alert(1)&gt;&quot;");
   });
 
+  it("unsubscribes with one click from a signed link, from a mail app's POST, without signing in", async () => {
+    const { a } = await sessionFor("ana@acme.io", "a long enough password");
+    await store.saveReportSettings(a.id, { ...defaultSettings(), weekly: { enabled: true, weekday: 1 }, alerts: { ...defaultSettings().alerts, enabled: true } }, a.email);
+    const unsub = unsubscribeFor({ publicUrl: origin, sessionSecret: SECRET }, { accountId: a.id, kind: "weekly", email: "" })!;
+    const path = new URL(unsub.url).pathname + new URL(unsub.url).search;
+    // Opening the link (a mail scanner, or a person) only asks.
+    const page = await get(path);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("Stop the weekly report?");
+    expect((await store.reports(a.id)).settings.weekly.enabled).toBe(true);
+    // The mail app's one-click POST comes from its own servers: no Origin, no cookie.
+    const click = await fetch(origin + path, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "List-Unsubscribe=One-Click" });
+    expect(click.status).toBe(200);
+    const after = (await store.reports(a.id)).settings;
+    expect(after.weekly.enabled).toBe(false);
+    expect(after.alerts.enabled).toBe(true); // only the kind in the link
+    expect((await fetch(origin + path, { method: "POST" })).status).toBe(200); // again: still fine
+  });
+
+  it("refuses a forged or altered unsubscribe link", async () => {
+    const { a } = await sessionFor("ana@acme.io", "a long enough password");
+    await store.saveReportSettings(a.id, { ...defaultSettings(), alerts: { ...defaultSettings().alerts, enabled: true } }, a.email);
+    const forged = unsubscribeToken("x".repeat(40), { accountId: a.id, kind: "alerts", email: "" });
+    expect((await fetch(`${origin}/unsubscribe?t=${forged}`, { method: "POST" })).status).toBe(400);
+    const real = unsubscribeToken(SECRET, { accountId: a.id, kind: "weekly", email: "" });
+    const swapped = real.replace(".weekly.", ".alerts.");
+    expect((await fetch(`${origin}/unsubscribe?t=${swapped}`, { method: "POST" })).status).toBe(400);
+    expect((await store.reports(a.id)).settings.alerts.enabled).toBe(true);
+  });
+
+  it("takes one address off a client's monthly report list, and stops it when none are left", async () => {
+    const { a } = await sessionFor("ana@acme.io", "a long enough password");
+    const reports = new ReportStore(store);
+    await reports.saveSchedule(a.id, ["client@acme.io", "ceo@acme.io"], true);
+    const linkFor = (email: string) => new URL(unsubscribeFor({ publicUrl: origin, sessionSecret: SECRET }, { accountId: a.id, kind: "client", email })!.url);
+    const one = linkFor("CEO@acme.io");
+    await fetch(origin + one.pathname + one.search, { method: "POST" });
+    expect(await reports.schedule(a.id)).toMatchObject({ recipients: ["client@acme.io"], enabled: true });
+    const two = linkFor("client@acme.io");
+    await fetch(origin + two.pathname + two.search, { method: "POST" });
+    expect(await reports.schedule(a.id)).toMatchObject({ recipients: [], enabled: false });
+  });
+
   it("one account can't remove or refresh another account's competitor", async () => {
     const ana = await sessionFor("ana@acme.io", "a long enough password");
     const bob = await sessionFor("bob@other.io", "a long enough password");
@@ -323,5 +369,22 @@ describe("accounts the owner disabled", () => {
     for (const [job, set] of Object.entries(await accountsIn())) expect([...set], job).toEqual([a.id]);
     await new SiteStore(store).enableAccount(b.id);
     expect((await accountsIn()).competitors.has(b.id)).toBe(true);
+  });
+});
+
+describe("unsubscribe tokens", () => {
+  it("round-trip, and fail with another secret or any change", () => {
+    const t = unsubscribeToken(SECRET, { accountId: "acct-1", kind: "client", email: "Client@Acme.io" });
+    expect(readUnsubscribeToken(SECRET, t)).toEqual({ accountId: "acct-1", kind: "client", email: "client@acme.io" });
+    expect(readUnsubscribeToken("y".repeat(40), t)).toBeNull();
+    expect(readUnsubscribeToken(SECRET, t.slice(0, -2) + "xx")).toBeNull();
+    expect(readUnsubscribeToken(SECRET, t.replace("acct-1", "acct-2"))).toBeNull();
+    expect(readUnsubscribeToken(null, t)).toBeNull();
+    expect(readUnsubscribeToken(SECRET, "")).toBeNull();
+  });
+
+  it("puts the link in alert emails' footer", () => {
+    const mail = alertEmail("acme.io", [{ kind: "indexing", text: "A page dropped out" }], "https://app.example.org", "https://app.example.org/unsubscribe?t=abc");
+    expect(mail.text).toContain("one click, no sign-in needed: https://app.example.org/unsubscribe?t=abc");
   });
 });

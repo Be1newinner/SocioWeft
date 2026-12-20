@@ -28,6 +28,7 @@ import {
   STATE_COOKIE,
   type GoogleFlow,
 } from "./auth.js";
+import { applyUnsubscribe, readUnsubscribeToken, UNSUBSCRIBE_WHAT } from "../reports/unsubscribe.js";
 import { handleAutomation, trackedLink } from "./automation.js";
 import { handleBioEditor, handleBioPublic } from "../linkbio/routes.js";
 import { BioStore } from "../linkbio/store.js";
@@ -47,7 +48,7 @@ import { handleSite } from "../site/routes.js";
 import { SiteStore } from "../site/store.js";
 import { isImageKind, IMAGE_KINDS, openMediaStorage, PUBLIC_MEDIA_PATH, type MediaStorage } from "../media/storage.js";
 import { UPLOAD_SCRIPT, UPLOAD_SCRIPT_PATH } from "../media/uploadScript.js";
-import { consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, NAV_COOKIE, resetPage, shellPrefs, signupPage, type HomeTab, type HomeView } from "./pages.js";
+import { unsubscribePage, consentPage, checkEmailPage, forgotPage, homePage, loginPage, messagePage, NAV_COOKIE, resetPage, shellPrefs, signupPage, type HomeTab, type HomeView } from "./pages.js";
 import { dashboardOverview, handleInsights } from "../insights/routes.js";
 
 /** Individual or Agency, picked on the sign-up page, carried through Google sign-in. */
@@ -280,6 +281,21 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
       "cross-origin-resource-policy": "cross-origin",
     }).end(Buffer.from(file.body));
     return;
+  }
+
+  // One-click unsubscribe from recurring emails (RFC 8058). Before the form check: mail apps post here
+  // from their own servers. The signed token is the only proof, and it turns off only one kind of email.
+  if (route === "unsubscribe") {
+    const t = query.get("t");
+    const u = readUnsubscribeToken(config.sessionSecret, t);
+    if (!u) return html(res, 400, messagePage("Link not valid", "This unsubscribe link is broken or was changed. Open Reports & alerts in your account to switch emails off.", { href: "/login", label: "Sign in" }));
+    if (method === "POST") {
+      if (!(await store.underLimit(`unsubscribe:${ip}`, 60, 3600))) return html(res, 429, messagePage("Try again later", "Too many requests from here.", { href: "/about", label: "About" }));
+      await applyUnsubscribe(store, u);
+      return html(res, 200, messagePage("Unsubscribed", `You won't get ${UNSUBSCRIBE_WHAT[u.kind]} any more.`, { href: "/about", label: "About" }));
+    }
+    // GET only asks: mail scanners open links, and must not unsubscribe anyone.
+    return html(res, 200, unsubscribePage(UNSUBSCRIBE_WHAT[u.kind], `/unsubscribe?t=${encodeURIComponent(t!)}`));
   }
 
   if (method === "POST" && !sameOrigin(config, req)) return html(res, 403, "Refused: this form must be sent from the app's own pages.");

@@ -1,3 +1,4 @@
+import { unsubscribeFor } from "../reports/unsubscribe.js";
 import { alert, APP, appShell, esc, field } from "../dashboard/pages.js";
 import { uploadsOn } from "../media/storage.js";
 import { imageUploadField } from "../media/uploadScript.js";
@@ -211,20 +212,45 @@ export async function handleClientReports(d: ClientReportDeps): Promise<boolean>
 }
 
 /** The daily job's part: in the first week of a month, email last month's report to every workspace that asked for it. */
-export async function sendMonthlyReports(o: { store: ExternalStore; workspaces: WorkspaceStore; config: Pick<DashboardConfig, "google" | "meta">; mailer: Mailer | null; now: Date; deadline: number; /** Only this workspace (one queued piece). */ accountId?: string }): Promise<{ sent: number; failed: number }> {
+/** Milliseconds before the deadline after which no new monthly report is started. */
+const START_MARGIN_MS = 5_000;
+
+export async function sendMonthlyReports(o: {
+  store: ExternalStore;
+  workspaces: WorkspaceStore;
+  config: Pick<DashboardConfig, "google" | "meta"> & Partial<Pick<DashboardConfig, "publicUrl" | "sessionSecret">>;
+  mailer: Mailer | null;
+  now: Date;
+  deadline: number;
+  /** Only this workspace (one queued piece). */
+  accountId?: string;
+}): Promise<{ sent: number; failed: number }> {
   const out = { sent: 0, failed: 0 };
   if (!o.mailer || o.now.getUTCDate() > 7) return out;
   const reports = new ReportStore(o.store);
   const month = lastMonth(o.now);
   for (const due of await reports.dueSchedules(month, o.accountId ? 1 : 50, o.accountId)) {
-    if (Date.now() > o.deadline) break;
+    // A report takes a moment to build and send; start none right at the deadline.
+    if (Date.now() > o.deadline - START_MARGIN_MS) break;
+    // Taken before sending: a second run, or a retry after a cut-off run, finds it done.
+    if (!(await reports.claimMonth(due.accountId, month))) continue;
     try {
       const { pdf, clientName, monthName } = await buildReportPdf({ ...o, accountId: due.accountId, month });
       const replyTo = (await o.workspaces.contactEmails(due.accountId))[0];
-      await o.mailer.send(due.recipients.join(", "), `${clientName}: ${monthName} report`, `Hello,\n\nAttached is the ${monthName} report for ${clientName}.\n${replyTo ? "\nReply to this email with any questions.\n" : ""}`, {
-        ...(replyTo ? { replyTo } : {}),
-        attachments: [{ filename: fileName(clientName, month), content: pdf, contentType: "application/pdf" }],
-      });
+      // One email per address, each with its own one-click unsubscribe.
+      for (const to of due.recipients) {
+        const unsub = unsubscribeFor({ publicUrl: o.config.publicUrl ?? null, sessionSecret: o.config.sessionSecret ?? null }, { accountId: due.accountId, kind: "client", email: to });
+        await o.mailer.send(
+          to,
+          `${clientName}: ${monthName} report`,
+          `Hello,\n\nAttached is the ${monthName} report for ${clientName}.\n${replyTo ? "\nReply to this email with any questions.\n" : ""}${unsub ? `\nTo stop getting this monthly report: ${unsub.url}\n` : ""}`,
+          {
+            ...(replyTo ? { replyTo } : {}),
+            ...(unsub ? { headers: unsub.headers } : {}),
+            attachments: [{ filename: fileName(clientName, month), content: pdf, contentType: "application/pdf" }],
+          },
+        );
+      }
       await reports.markSent(due.accountId, month, null);
       await o.store.log(due.accountId, { who: "monthly report", tool: null, resource: "client-report", target: monthName, outcome: "applied", params: { emailed: due.recipients } });
       out.sent++;

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { cronAuthorized } from "./automation/publishCron.js";
+import { cronRefusal } from "./cronAuth.js";
 import { sendMonthlyReports } from "./clientReports/routes.js";
 import { deps } from "./handler.js";
 import { runDailyRanks } from "./ranks/job.js";
@@ -16,8 +16,8 @@ import { WorkspaceStore } from "./workspaces/store.js";
  */
 export async function handleDailyCron(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const send = (status: number, body: unknown): void => void res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(body));
-  if (!process.env.CRON_SECRET?.trim()) return send(503, { error: "CRON_SECRET isn't set (16+ characters), so the daily job can't run." });
-  if (!cronAuthorized(req)) return send(401, { error: "Unauthorized" });
+  const refused = cronRefusal(process.env.CRON_SECRET?.trim(), req.headers.authorization, "daily job");
+  if (refused) return send(refused.status, { error: refused.error });
   let d;
   try {
     d = deps();
