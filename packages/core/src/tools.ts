@@ -8,6 +8,7 @@ import { currentTool, type ExternalGate } from "./gate.js";
 import type { FacebookDeps } from "./facebook/pages.js";
 import { registerFacebookTools } from "./facebookTools.js";
 import { registerGoogleTools, type GoogleDeps } from "./googleTools.js";
+import { registerLinkedInTools, type LinkedInDeps } from "./linkedinTools.js";
 import { registerInstagramTools, type InstagramDeps } from "./instagramTools.js";
 import { registerLinkBioTools, type BioDeps } from "./linkbioTools.js";
 import { registerGbpTools, type GbpDeps } from "./gbpTools.js";
@@ -28,6 +29,8 @@ export interface Deps {
   instagram?: InstagramDeps;
   /** The account's connected Facebook Pages. Left out, the fb_* tools say Facebook isn't connected. */
   facebook?: FacebookDeps;
+  /** The account's connected LinkedIn Pages (read only). Left out, the li_* tools say LinkedIn isn't connected. */
+  linkedin?: LinkedInDeps;
   /** This account's link-in-bio page and its counts. Left out, the bio_* tools say it isn't available. */
   bio?: BioDeps;
   /** The account's Google Business Profile connection. Left out, the gbp_* tools say it isn't connected. */
@@ -54,6 +57,8 @@ const INSTRUCTIONS =
   "(publicly, or in someone's Direct messages) and default to dry_run: true; show the user exactly what would happen and send dry_run: false only once they agree. " +
   "The fb_* tools use this account's connected Facebook Pages (fb_pages lists them; page_id picks one): fb_pages, fb_page_profile, fb_posts, fb_post_insights, fb_page_insights and fb_comments only read. " +
   "fb_publish, fb_post_update, fb_post_delete, fb_comment_reply, fb_comment_hide and fb_comment_delete act publicly as the Page and default to dry_run: true; show the user the Page and exactly what would happen, and send dry_run: false only once they agree. " +
+  "The li_* tools read this account's LinkedIn Pages and change nothing (li_pages lists every Page it manages; page_id picks one): li_page_profile, li_page_insights, li_posts and li_audience. " +
+  "Their numbers are read at most every few hours, because LinkedIn limits calls per day; data_from says when. " +
   "The ads_* tools use the same Meta sign-in as Instagram for Meta (Facebook and Instagram) ads: ads_accounts, ads_campaigns, ads_adsets, ads_ads, ads_insights, ads_audiences, ads_targeting_search and ads_preview only read. " +
   "ads_create_campaign, ads_create_adset, ads_create_ad, ads_update and ads_set_status default to dry_run: true; new campaigns, ad sets and ads are always created paused. " +
   "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise). " +
@@ -63,7 +68,7 @@ const INSTRUCTIONS =
   "ai_visibility reads this account's saved AI visibility checks (how often ChatGPT, Gemini and Google AI Overviews name the brand for its tracked prompts) and is free; " +
   "ai_visibility_prompts adds or removes tracked prompts in this app's list, spends nothing now, and tracking is turned on only on the dashboard.";
 
-/** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram, Facebook Pages and Meta Ads. */
+/** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram, Facebook Pages, LinkedIn Pages and Meta Ads. */
 export function buildServer(deps: Deps): McpServer {
   const server = new McpServer({ name: "socioweft", version: "0.5.0" }, { instructions: INSTRUCTIONS });
 
@@ -79,6 +84,7 @@ export function buildServer(deps: Deps): McpServer {
   registerDataForSeoMoreTools(server, deps.gate, dataforseo);
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
   registerFacebookTools(server, deps.gate, deps.facebook ?? {});
+  registerLinkedInTools(server, deps.gate, deps.linkedin ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
   registerLinkBioTools(server, deps.gate, deps.bio);
   registerGbpTools(server, deps.gate, deps.gbp ?? {});

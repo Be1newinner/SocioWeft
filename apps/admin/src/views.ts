@@ -310,7 +310,7 @@ export function messagePage(m: Message): string {
 }
 
 // ---------- Users ----------
-const SERVICE_NAMES: Record<string, string> = { site: "Website", google: "Google", bing: "Bing", clarity: "Clarity", dataforseo: "DataForSEO", pagespeed: "PageSpeed", instagram: "Instagram", facebook: "Facebook Pages", gbp: "Business Profile" };
+const SERVICE_NAMES: Record<string, string> = { site: "Website", google: "Google", bing: "Bing", clarity: "Clarity", dataforseo: "DataForSEO", pagespeed: "PageSpeed", instagram: "Instagram", facebook: "Facebook Pages", linkedin: "LinkedIn Pages", gbp: "Business Profile" };
 
 export function usersPage(v: { rows: AccountRowView[]; total: number; q: string; page: number; perPage: number }): string {
   const pages = Math.max(1, Math.ceil(v.total / v.perPage));

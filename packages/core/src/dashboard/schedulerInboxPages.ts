@@ -15,10 +15,10 @@ import type { AssistView } from "./schedulerAssist.js";
  */
 
 const SCHEDULER_INBOX_STYLE = `
-.amain{display:grid;gap:28px;align-content:start}
-.ahead h1{font-size:clamp(26px,3.6vw,34px)}
+.amain{display:grid;gap:18px;align-content:start}
 .ahead{display:flex;flex-wrap:wrap;gap:12px;align-items:end;justify-content:space-between}
-.ahead p{color:var(--ink-soft);font-size:14px;margin-top:6px;max-width:70ch}
+.ahead>div:first-child{flex:1 1 320px;min-width:0}
+.ahead p{color:var(--ink-soft);font-size:14px;margin:0;max-width:110ch}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);padding:18px 20px;display:grid;gap:14px;min-width:0}
 .card h2{font-size:18px}
 .tabs{display:flex;gap:6px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:0}

@@ -362,6 +362,21 @@ describe("dashboard: scheduler and inbox pages", () => {
     expect(JSON.parse(msg.body.get("message")!)).toEqual({ text: "It's ₹999." });
   });
 
+  it("doesn't read the whole list again when moving between messages, but does on Refresh", async () => {
+    const { cookie } = await signedIn();
+    const reads = (path: string) => calls.filter((c) => c.path === path).length;
+    await get("/automation/instagram/inbox", cookie);
+    await get("/automation/instagram/inbox?c=conv_1", cookie);
+    const again = await (await get("/automation/instagram/inbox?c=conv_1", cookie)).text();
+    expect(again).toContain("How much is the blue one?");
+    expect([reads("/me/accounts"), reads("/page9/conversations"), reads("/conv_1")]).toEqual([1, 1, 2]);
+    await get("/automation/instagram/inbox", cookie);
+    expect([reads("/me/accounts"), reads("/page9/conversations")]).toEqual([1, 2]);
+    // Another account never sees what was kept for this one.
+    await get("/automation/instagram/inbox?c=conv_1", (await signedIn("eve@acme.io")).cookie);
+    expect([reads("/me/accounts"), reads("/page9/conversations")]).toEqual([2, 3]);
+  });
+
   it("refuses to answer after the 24-hour window", async () => {
     const { cookie } = await signedIn();
     state.lastFromPersonAt = new Date(Date.now() - 30 * 3600_000).toISOString();

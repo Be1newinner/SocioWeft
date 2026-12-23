@@ -80,6 +80,13 @@ export const SERVICES: Service[] = [
     access: ["read", "dry"],
   },
   {
+    name: "LinkedIn Pages",
+    color: "#0a66c2",
+    what: "Every LinkedIn Page you manage: impressions, engagement, new followers, visitors, posts and who follows, with a report for any dates in the last 12 months. Read only.",
+    tools: ["li_pages", "li_page_profile", "li_page_insights", "li_posts", "li_audience"],
+    access: ["read"],
+  },
+  {
     name: "Meta Ads",
     color: "#4a7cff",
     what: "Ad accounts, campaigns, ad sets, ads and their results by day, age, place or placement. Create paused campaigns and boost Instagram posts after a dry run.",

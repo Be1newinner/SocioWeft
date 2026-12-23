@@ -22,6 +22,8 @@ export interface DashboardConfig {
   meta: MetaApp | null;
   /** The same Meta app with its Facebook Pages login configuration (META_FB_CONFIG_ID): each account's "Connect Facebook". */
   metaPages?: MetaApp | null;
+  /** The app's LinkedIn app (LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET): each account's "Connect LinkedIn". */
+  linkedin?: { clientId: string; clientSecret: string } | null;
   /** Connector tokens may come as ?key= in the URL (legacy; OAuth and header tokens are safer). Default true; ALLOW_URL_TOKENS=false turns it off. */
   allowUrlTokens?: boolean;
   /** True when cookies must be Secure (anything but plain http://). */
@@ -45,12 +47,14 @@ export function readDashboardConfig(env: NodeJS.ProcessEnv = process.env): Dashb
   const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
   const [appId, appSecret, configId] = [env.META_APP_ID?.trim(), env.META_APP_SECRET?.trim(), env.META_CONFIG_ID?.trim()];
   const pagesConfigId = env.META_FB_CONFIG_ID?.trim();
+  const [liId, liSecret] = [env.LINKEDIN_CLIENT_ID?.trim(), env.LINKEDIN_CLIENT_SECRET?.trim()];
   return {
     publicUrl,
     sessionSecret: secret && secret.length >= 32 ? secret : null,
     google: id && clientSecret ? { clientId: id, clientSecret } : null,
     meta: appId && appSecret && configId ? { appId, appSecret, configId } : null,
     metaPages: appId && appSecret && pagesConfigId ? { appId, appSecret, configId: pagesConfigId } : null,
+    linkedin: liId && liSecret ? { clientId: liId, clientSecret: liSecret } : null,
     allowUrlTokens: env.ALLOW_URL_TOKENS?.trim().toLowerCase() !== "false",
     secureCookies: !publicUrl?.startsWith("http://"),
     contactEmail: env.CONTACT_EMAIL?.trim() || "info@shipsar.com",

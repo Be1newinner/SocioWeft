@@ -182,6 +182,7 @@ once the main app's project uses Root Directory `apps/web`.
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
    | `META_FB_CONFIG_ID` | Optional: the Facebook Pages login configuration ([Facebook Pages](#facebook-pages)) |
+   | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET` | Optional: the LinkedIn app ([LinkedIn Pages](#linkedin-pages)) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
    | `CRON_SECRET` | Protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/competitors` (daily competitor snapshots) and `/api/cron/reports` (weekly reports and SEO alerts; required for those, at least 16 characters). Vercel Cron sends it as `Authorization: Bearer` by itself |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
@@ -721,8 +722,52 @@ Pages' own tokens are kept (encrypted), not the person's.
 4. People without a role on the app can connect only once App Review grants
    Advanced Access to those permissions.
 
+### Facebook automation
+
+Automation > Facebook works like [Instagram automation](#instagram-automation)
+for the Page picked in Settings, with two triggers: a comment on a Page post,
+and a keyword in a Messenger message. It uses the same rules, tables and
+follow-up jobs (a Page's id stands where the Instagram account's would). There
+is no follow check: Facebook doesn't tell apps who follows a Page.
+
+1. Add **`pages_messaging`** and **`pages_manage_metadata`** to the
+   `META_FB_CONFIG_ID` login configuration, then press Reconnect Facebook.
+2. Press **Turn on automation**. That points the Meta app's own Page webhooks
+   at `<DASHBOARD_URL>/api/meta-webhook` with `META_WEBHOOK_VERIFY_TOKEN`
+   (refused if they already go to another address) and subscribes the Page to
+   `feed`, `messages` and `messaging_postbacks`, keeping any fields already on.
+3. Commenters and writers without a role on the app are reached only once App
+   Review grants Advanced Access to these permissions.
+
 Facebook gives insights only for Pages with 100 or more likes, and lets an app
 edit only the posts it published itself.
+
+## LinkedIn Pages
+
+Settings > Connections > LinkedIn Pages connects every Page a person is a Super
+admin of. **Insights > LinkedIn** (`/linkedin`) reports on each: followers and
+new followers, impressions, engagement, clicks, Page views, posts and audience,
+for any dates in the last 12 months, with CSV files. The `li_*` tools
+(`li_pages`, `li_page_profile`, `li_page_insights`, `li_posts`, `li_audience`)
+give Claude the same numbers. Nothing here can post to LinkedIn.
+
+**Set it up:** in a LinkedIn app with the **Community Management API**, Auth
+tab, add the redirect URL `<DASHBOARD_URL>/connect/linkedin/callback`, and set
+`LINKEDIN_CLIENT_ID` and `LINKEDIN_CLIENT_SECRET`. The permissions asked for are
+`rw_organization_admin` (LinkedIn has no read-only one for statistics in this
+product) and `r_organization_social`.
+
+- **Daily limits.** The Development tier allows 500 calls a day for the whole
+  app and 100 per person. A Page is read whole in about 8 calls and kept for 6
+  hours in `mcpx_linkedin_pages`; changing dates or asking Claude reads that
+  copy. Refresh is allowed 3 times a day. Ask for the Standard tier before
+  opening this to many customers.
+- **Members' data.** LinkedIn doesn't let apps export it, so there is no tool
+  for who commented, reacted or follows, only counts.
+- **Countries and industries** of followers aren't shown: naming them needs
+  extra calls, and LinkedIn's location names may not be stored.
+- `LINKEDIN_VERSION` in `packages/core/src/linkedin/api.ts` is the API version;
+  LinkedIn supports each for at least a year.
 
 ## Competitor tracking
 

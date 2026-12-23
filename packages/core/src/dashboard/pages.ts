@@ -202,19 +202,26 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .diagram text{font:600 12px var(--font);fill:#f6f3ee}
 .diagram .s{fill:#b4bdd0;font-weight:500;font-size:11px}
 
-/* App shell: top bar, sidebar, page (signed in). The sidebar is a menu you
-   open on phones (a checkbox, no script) and can be shrunk to icons on wider
+/* App shell: the logo over the sidebar, and beside it the top bar (with the
+   page's title) over the page (signed in). The sidebar is a menu you open on phones (a checkbox, no script) and can be shrunk to icons on wider
    screens (a form that saves the choice in a cookie). */
-.topbar .mast-top{max-width:none;padding-left:20px;padding-right:20px}
+.topbar .mast-top{border-bottom:0;max-width:none;padding-left:20px;padding-right:20px}
+.topbar h1{font-size:20px;line-height:1.25;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side-brand{background:var(--mast);color:var(--mast-fg);border-bottom:1px solid var(--mast-line);padding:14px 20px;align-items:center}
 .wsswitch{display:flex;gap:6px;align-items:center;margin-left:auto;min-width:0}.wsswitch select{width:auto;max-width:34vw;min-height:36px;padding:6px 10px;background:var(--mast-2);color:var(--mast-fg);border-color:var(--mast-line)}.wsswitch .btn{min-height:36px;padding:6px 12px}
 .navtoggle{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .menu-btn{display:inline-flex;align-items:center;gap:8px;cursor:pointer;border:1px solid var(--mast-line);border-radius:var(--r-sm);padding:8px 12px;min-height:40px;font-size:14px;font-weight:600;color:var(--mast-fg)}
-.navtoggle:focus-visible+.shell .sidenav,.menu-btn:focus-visible{outline:2px solid var(--coral)}
-.mast-top .left{display:flex;align-items:center;gap:12px;min-width:0}
-.mast-top .right{display:flex;align-items:center;gap:12px;min-width:0}
+.navtoggle:focus-visible+.shell .menu-btn,.menu-btn:focus-visible{outline:2px solid var(--coral)}
+.mast-top .left{display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 auto}
+.mast-top .right{display:flex;align-items:center;gap:12px;flex:none;max-width:60%}
+@media (max-width:879px){.topbar .who .email{display:none}}
 .app{display:flex;flex-direction:column;min-height:100vh}
-.app>.topbar{flex:none}
-.shell{display:grid;grid-template-columns:minmax(0,1fr);flex:1 0 auto}
+/* On phones the menu opens between the top bar and the page. */
+.shell{display:flex;flex-direction:column;flex:1 0 auto}
+.col{display:contents}
+.sidebar{order:1}.col>.main{order:2}
+.side-brand{display:none}
+.navtoggle:checked+.shell .side-brand{display:flex}
 .sidenav{background:var(--surface);border-bottom:1px solid var(--line);padding:10px 12px;display:none;flex-direction:column;gap:2px}
 .navtoggle:checked+.shell .sidenav{display:flex}
 .sidenav a,.sidenav button.navbtn{display:flex;align-items:center;gap:10px;padding:8px 12px;border-radius:var(--r-sm);color:var(--ink);text-decoration:none;font:inherit;font-size:14px;font-weight:600;white-space:nowrap;min-height:40px;background:none;border:0;width:100%;cursor:pointer;text-align:left}
@@ -225,29 +232,38 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
 .sidenav .sub{padding-left:24px}
 .sidenav form.collapse{display:none;margin-top:auto;padding-top:12px;border-top:1px solid var(--line)}
 .main{min-width:0;padding:24px 20px 80px}
-.main .wrap{max-width:1180px;padding:0}
+.main .wrap{max-width:1480px;margin:0;padding:0}
 .main .work{padding-top:8px}
 .heroband{border-radius:var(--r-lg);border:1px solid var(--mast-line);margin-bottom:28px}
 .heroband .hero{padding:24px}
 .pagehead{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;justify-content:space-between;margin-bottom:8px}
-.pagehead h1{font-size:clamp(26px,3.6vw,34px)}
-.pagehead p{color:var(--ink-soft);margin-top:6px;max-width:62ch}
+.pagehead>div:first-child{flex:1 1 320px;min-width:0}
+.pagehead p{color:var(--ink-soft);font-size:14px;margin:0;max-width:110ch}
+.pagehead:not(:has(p,a,button)),.ahead:not(:has(p,a,button)){display:none}
 @media (min-width:880px){
   .menu-btn{display:none}
-  .shell{grid-template-columns:232px minmax(0,1fr)}
-  /* The top bar stays put; the sidebar and the page scroll on their own. */
+  .shell{display:grid;grid-template-columns:232px minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+  /* The logo and top bar stay put; the sidebar and the page scroll on their own. */
   .app{height:100vh;height:100dvh;overflow:hidden}
   .app>.shell{flex:1 1 auto;min-height:0}
-  .sidenav,.navtoggle:checked+.shell .sidenav{display:flex;border-bottom:0;border-right:1px solid var(--line);padding:20px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0}
-  .app .main{overflow-y:auto;min-height:0;scroll-padding-top:16px}
+  .sidebar,.col{display:flex;flex-direction:column;min-width:0;min-height:0}
+  /* The line between the sidebar and the page, from top to bottom. */
+  .sidebar{order:0;border-right:1px solid var(--line-strong)}
+  .side-brand,.navtoggle:checked+.shell .side-brand{display:flex;flex:none;height:64px;padding:0 20px}
+  .topbar{flex:none}
+  .topbar .mast-top{height:63px;padding:0 40px}
+  .sidenav,.navtoggle:checked+.shell .sidenav{display:flex;flex:1 1 auto;border-bottom:0;padding:16px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
+  .app .main{flex:1 1 auto;overflow-y:auto;min-height:0;scroll-padding-top:16px}
   .sidenav form.collapse{display:block}
   .shell.nav-mini{grid-template-columns:68px minmax(0,1fr)}
-  .shell.nav-mini .sidenav{padding:20px 8px}
+  .shell.nav-mini .side-brand{padding:0;justify-content:center}
+  .shell.nav-mini .side-brand b,.shell.nav-mini .side-brand .brand span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+  .shell.nav-mini .sidenav{padding:16px 8px}
   .shell.nav-mini .sidenav a,.shell.nav-mini .sidenav button.navbtn{justify-content:center;padding:10px 0}
   .shell.nav-mini .sidenav a span,.shell.nav-mini .sidenav button.navbtn span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
   .shell.nav-mini .sidenav .group{font-size:0;padding:10px 0 4px;border-top:1px solid var(--line);margin-top:8px}
   .shell.nav-mini .sidenav .sub{padding-left:0}
-  .main{padding:32px 40px 80px}
+  .main{padding:20px 40px 80px}
   .heroband .hero{padding:32px 36px}
 }
 `;
@@ -432,6 +448,8 @@ export interface HomeView {
   metaReady?: boolean;
   /** The server's Facebook Pages login configuration is set up, so accounts can connect Facebook. */
   facebookReady?: boolean;
+  /** The server's LinkedIn app is set up, so accounts can connect LinkedIn. */
+  linkedinReady?: boolean;
   newToken?: { name: string; token: string } | null;
   /** Weekly report and SEO alert settings (reports.ts). */
   reports?: ReportsView;
@@ -544,6 +562,7 @@ function services(v: HomeView): ServiceView[] {
     },
     instagramView(v),
     facebookView(v),
+    linkedinView(v),
   ];
 }
 
@@ -606,6 +625,37 @@ function facebookView(v: HomeView): ServiceView {
   };
 }
 
+function linkedinView(v: HomeView): ServiceView {
+  const li = v.connections.linkedin;
+  const base = { id: "linkedin", title: "LinkedIn Pages", short: "LinkedIn", tools: "li_*" };
+  if (!v.linkedinReady && !li) return { ...base, lamp: "off", label: "Not available", body: `<p>Not available on this server yet (its LinkedIn app isn't set up).</p>` };
+  if (!li) {
+    return {
+      ...base,
+      lamp: "off",
+      label: "Not connected",
+      body: `<p>Results, posts, followers and visitors of every LinkedIn Page you're a Super admin of, for the LinkedIn report and Claude. SocioWeft only reads: it never posts to LinkedIn.</p><div class="row"><a class="btn primary" href="/connect/linkedin">Connect LinkedIn</a></div>`,
+    };
+  }
+  // With a refresh token the sign-in renews itself until that one ends.
+  const until = li.refreshExpiresAt ?? li.expiresAt;
+  const left = Date.parse(until) - Date.now();
+  const expired = left <= 0;
+  const soon = left < 7 * DAY_MS;
+  const chosen = li.pages.find((p) => p.id === li.pageId);
+  const picker =
+    li.pages.length > 1
+      ? `<form method="post" action="/connections/linkedin/settings"><div class="fields">${field("Page shown first and used by default", `<select name="page">${li.pages.map((p) => `<option value="${esc(p.id)}"${p.id === li.pageId ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`)}<button class="btn" type="submit">Save</button></div></form>`
+      : "";
+  const date = new Date(until).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
+  return {
+    ...base,
+    lamp: expired ? "off" : soon ? "warn" : "on",
+    label: expired ? "Expired" : soon ? "Expires soon" : "Connected",
+    body: `<p>${li.pages.length === 1 ? "1 Page" : `${li.pages.length} Pages`} connected, ${esc(when(li.connectedAt))}. The tools use <strong>${esc(chosen?.name ?? "")}</strong>${li.pages.length > 1 ? " unless you name another" : ""}. ${expired ? "LinkedIn's sign-in has expired: reconnect to use it again." : `LinkedIn's sign-in lasts until ${esc(date)}. Reconnect before then, or after you become admin of a new Page.`}</p>${picker}<div class="row"><a class="btn" href="/linkedin">Open the report</a><a class="btn${expired || soon ? " primary" : ""}" href="/connect/linkedin">Reconnect LinkedIn</a>${removeButton("linkedin")}</div>`,
+  };
+}
+
 function connectionsSection(list: ServiceView[]): string {
   const bays = list
     .map(
@@ -622,7 +672,7 @@ export function homePage(v: HomeView): string {
   const view: HomeTab = v.view ?? "dashboard";
   const site = v.connections.site;
   const list = services(v);
-  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram", "facebook"].includes(s.id));
+  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram", "facebook", "linkedin"].includes(s.id));
   const live = keyed.filter((s) => s.lamp === "on").length;
   const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
 
@@ -722,7 +772,7 @@ export function homePage(v: HomeView): string {
 }
 
 export type HomeTab = "dashboard" | "mcp" | "settings" | "activity";
-export type NavItem = HomeTab | "reports" | "automation-instagram" | "automation-scheduler" | "automation-inbox" | "competitors" | "reports-conversions" | "ai-visibility" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
+export type NavItem = HomeTab | "reports" | "automation-instagram" | "automation-facebook" | "automation-scheduler" | "automation-inbox" | "linkedin" | "competitors" | "reports-conversions" | "ai-visibility" | "link-in-bio" | "workspaces" | "ranks" | "business" | "client-reports";
 
 const NAV_ICON: Record<NavItem, string> = {
   reports: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 15.5h14M4 13V9.5M8 13V5M12 13V8M16 13V3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
@@ -735,6 +785,8 @@ const NAV_ICON: Record<NavItem, string> = {
   ranks: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 15h14M4 12l3.5-4 3 2.5L15 4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   business: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M3 7.5L4.5 3h9L15 7.5M3 7.5v8h12v-8M3 7.5h12M7.5 15.5v-4h3v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
   "client-reports": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M4.5 2h6l3 3v11h-9zM10.5 2v3h3M7 9.5h4.5M7 12.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/></svg>`,
+  linkedin: `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5.6 8v4.6M5.6 5.4v.1M8.6 12.6V8M8.6 9.8c0-1.1.8-1.8 1.8-1.8s1.8.7 1.8 1.8v2.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  "automation-facebook": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12.2 5.6h-1.1c-1 0-1.6.6-1.6 1.6V16M7.3 9.6h4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "automation-instagram": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="9" cy="9" r="3.2" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="13" cy="5" r="1" fill="currentColor"/></svg>`,
   "automation-scheduler": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="3.5" width="14" height="12.5" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 7.5h14M6 2v3M12 2v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
   "automation-inbox": `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 10.5l2-7h10l2 7v4.5H2zM2 10.5h4l1 2h4l1-2h4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>`,
@@ -764,18 +816,33 @@ const ICON_SHRINK = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden
 const ICON_GROW = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M7 4l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /**
- * The frame every signed-in page shares (the app and the admin panel): top
- * bar, a sidebar that opens as a menu on phones and shrinks to icons on wider
+ * The page's heading goes in the top bar, not above the content: takes the
+ * <h1> (and the section name over it) out of the page's head. A page without
+ * one shows its title.
+ */
+function liftHeading(main: string, title: string): { heading: string; main: string } {
+  let heading = esc(title.replace(/ · [^·]*$/, ""));
+  const rest = main.replace(/(<div class="(?:pagehead|ahead)"><div>)(?:<p class="small soft"[^>]*>[^<]*<\/p>)?<h1>([\s\S]*?)<\/h1>/, (_, open: string, h1: string) => {
+    heading = h1;
+    return open;
+  });
+  return { heading, main: rest };
+}
+
+/**
+ * The frame every signed-in page shares (the app and the admin panel): the logo
+ * over the sidebar, a top bar with the page's title, a sidebar that opens as a menu on phones and shrinks to icons on wider
  * screens, and the page. `nav` is the sidebar's links (trusted HTML).
  */
 export function shellFrame(o: { title: string; nav: string; main: string; topRight: string; brandHref?: string; foot?: string }): string {
   const mini = shellPrefs.getStore()?.navCollapsed === true;
+  const { heading, main } = liftHeading(o.main, o.title);
   return page(
     o.title,
-    `<div class="app"><header class="mast topbar"><div class="mast-top"><div class="left"><label class="menu-btn" for="nav-open">${ICON_MENU}<span>Menu</span></label>${brand(o.brandHref ?? "/")}</div><div class="right">${o.topRight}</div></div></header>
-    <input type="checkbox" id="nav-open" class="navtoggle" aria-label="Show the menu"><div class="shell${mini ? " nav-mini" : ""}"><nav class="sidenav" aria-label="Main">${o.nav}
-      <form method="post" action="/ui/sidebar" class="collapse"><input type="hidden" name="nav" value="${mini ? "full" : "min"}"><button class="navbtn" type="submit" title="${mini ? "Show labels" : "Show icons only"}">${mini ? ICON_GROW : ICON_SHRINK}<span>${mini ? "Expand" : "Collapse"}</span></button></form></nav>
-    <main class="main" id="main"><div class="wrap">${o.main}${o.foot ?? ""}</div></main></div></div>`,
+    `<div class="app"><input type="checkbox" id="nav-open" class="navtoggle" aria-label="Show the menu"><div class="shell${mini ? " nav-mini" : ""}"><div class="sidebar"><div class="side-brand">${brand(o.brandHref ?? "/")}</div><nav class="sidenav" aria-label="Main">${o.nav}
+      <form method="post" action="/ui/sidebar" class="collapse"><input type="hidden" name="nav" value="${mini ? "full" : "min"}"><button class="navbtn" type="submit" title="${mini ? "Show labels" : "Show icons only"}">${mini ? ICON_GROW : ICON_SHRINK}<span>${mini ? "Expand" : "Collapse"}</span></button></form></nav></div>
+    <div class="col"><header class="mast topbar"><div class="mast-top"><div class="left"><label class="menu-btn" for="nav-open">${ICON_MENU}<span>Menu</span></label><h1>${heading}</h1></div><div class="right">${o.topRight}</div></div></header>
+    <main class="main" id="main"><div class="wrap">${main}${o.foot ?? ""}</div></main></div></div></div>`,
   );
 }
 
@@ -790,9 +857,9 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
     topRight: `${workspaceSwitcher(ws)}<form method="post" action="/logout" class="who"><span class="email">${esc(o.account.email)}</span><button class="btn" type="submit">Sign out</button></form>`,
     nav: `${item("dashboard", "/", "Dashboard")}${item("reports", "/reports", "Reports")}${item("activity", "/activity", "Activity")}${item("mcp", "/mcp-access", "MCP")}${item("settings", "/settings", "Settings")}${ws?.kind === "agency" ? item("workspaces", "/agency", "Clients &amp; team") : ws?.onTeam ? item("workspaces", "/agency", "Your clients") : ""}
       <span class="group" id="nav-growth">Growth</span>${item("link-in-bio", "/links", "Link-in-bio", "sub")}${item("ranks", "/ranks", "Rank tracker", "sub")}${item("business", "/business", "Business Profile", "sub")}${item("client-reports", "/reports/client", "Client reports", "sub")}
-      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
-      <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}`,
+      <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-facebook", "/automation/facebook", "Facebook", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
+      <span class="group" id="nav-insights">Insights</span>${item("linkedin", "/linkedin", "LinkedIn", "sub")}${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}`,
     main: o.main,
-    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram, Facebook Pages and Meta Ads, in Claude. <a href="/about">What SocioWeft does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
+    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram, Facebook Pages, LinkedIn Pages and Meta Ads, in Claude. <a href="/about">What SocioWeft does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
   });
 }

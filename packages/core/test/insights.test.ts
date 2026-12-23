@@ -186,6 +186,10 @@ describe("dashboard, reports, activity and sidebar pages", () => {
     expect(set).toContain("sw_nav=min");
     const page = await (await get("/settings", `${cookie}; sw_nav=min`)).text();
     expect(page).toContain('class="shell nav-mini"');
+    // The page's title sits in the top bar, once, and the logo over the sidebar.
+    expect(page.match(/<h1>/g)).toHaveLength(1);
+    expect(page.slice(page.indexOf('class="mast topbar"'), page.indexOf('class="main"'))).toContain("<h1>");
+    expect(page.slice(page.indexOf('class="sidebar"'), page.indexOf('class="sidenav"'))).toContain('class="brand"');
     expect(page).toContain('name="nav" value="full"');
     expect(await (await get("/settings", cookie)).text()).toContain('<div class="shell">');
     const away = await fetch(`${origin}/ui/sidebar`, { method: "POST", redirect: "manual", headers: { "content-type": "application/x-www-form-urlencoded", origin, referer: "https://evil.example/x", cookie }, body: "nav=min" });

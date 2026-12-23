@@ -102,20 +102,20 @@ function toConversation(c: RawConversation, me: { igUserId: string; username: st
   };
 }
 
-/** Instagram conversations, most recent first. */
+/** Instagram conversations, most recent first, each with its last message only (Meta takes seconds longer for more). */
 export async function listConversations(page: PageAccess, me: { igUserId: string; username: string }, after?: string): Promise<{ conversations: Conversation[]; next: string | null }> {
   const res = await page.client.get<{ data?: RawConversation[]; paging?: { cursors?: { after?: string }; next?: string } }>(`/${page.pageId}/conversations`, {
     platform: "instagram",
-    fields: "id,updated_time,participants,messages.limit(5){id,message,created_time,from}",
+    fields: "id,updated_time,participants,messages.limit(1){id,message,created_time,from}",
     limit: "25",
     after,
   });
   return { conversations: (res.data ?? []).map((c) => toConversation(c, me)), next: res.paging?.next ? (res.paging.cursors?.after ?? null) : null };
 }
 
-/** One conversation with its latest messages, oldest first. */
+/** One conversation with its latest messages (Instagram gives details of the 20 most recent), oldest first. */
 export async function getConversation(page: PageAccess, me: { igUserId: string; username: string }, id: string): Promise<{ conversation: Conversation; messages: Message[] }> {
-  const c = await page.client.get<RawConversation>(`/${id}`, { fields: "id,updated_time,participants,messages.limit(40){id,message,created_time,from}" });
+  const c = await page.client.get<RawConversation>(`/${id}`, { fields: "id,updated_time,participants,messages.limit(20){id,message,created_time,from}" });
   const conversation = toConversation(c, me);
   const messages = (c.messages?.data ?? []).map((m) => toMessage(m, me)).reverse();
   return { conversation, messages };

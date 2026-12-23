@@ -37,13 +37,13 @@ export const INSIGHTS_STYLE = `${CHARTS_STYLE}
 .cruxgrid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 `;
 
-const int = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.round(v).toLocaleString("en-IN"));
+export const int = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.round(v).toLocaleString("en-IN"));
 const dec = (v: number | null | undefined, d = 1) => (v === null || v === undefined ? "–" : v.toFixed(d));
-const pct = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v.toFixed(1)}%`);
+export const pct = (v: number | null | undefined) => (v === null || v === undefined ? "–" : `${v.toFixed(1)}%`);
 const money = (v: number | null | undefined) => (v === null || v === undefined ? "–" : v.toLocaleString("en-IN", { maximumFractionDigits: 2 }));
 
 /** The change against the period before; for positions, lower is better. */
-function delta(now: number | null | undefined, before: number | null | undefined, lowerIsBetter = false): string {
+export function delta(now: number | null | undefined, before: number | null | undefined, lowerIsBetter = false): string {
   const c = change(now ?? null, before ?? null);
   if (c === null) return "";
   const good = lowerIsBetter ? c < 0 : c > 0;
@@ -51,7 +51,7 @@ function delta(now: number | null | undefined, before: number | null | undefined
   return `<span class="delta ${cls}">${c > 0 ? "▲" : c < 0 ? "▼" : "•"} ${Math.abs(c).toFixed(Math.abs(c) < 10 ? 1 : 0)}%</span>`;
 }
 
-const kpi = (label: string, value: string, d = "") => `<div class="kpi"><small>${esc(label)}</small><strong>${value}</strong>${d}</div>`;
+export const kpi = (label: string, value: string, d = "") => `<div class="kpi"><small>${esc(label)}</small><strong>${value}</strong>${d}</div>`;
 
 function missing(m: Missing, link: [string, string]): string | null {
   if (m.problem) return `<div class="connect"><span>${esc(m.problem)}</span><a href="${link[0]}">${esc(link[1])}</a></div>`;
@@ -62,7 +62,7 @@ function missing(m: Missing, link: [string, string]): string | null {
 const days = (r: { day: string }[] | undefined) => (r ?? []).map((x) => x.day);
 const vals = <T extends { day: string }>(r: T[] | undefined, k: keyof T) => (r ?? []).map((x) => (x[k] === null ? null : Number(x[k])));
 
-function compareSeries(label: string, now: (number | null)[], prev: (number | null)[] | undefined): Series[] {
+export function compareSeries(label: string, now: (number | null)[], prev: (number | null)[] | undefined): Series[] {
   return prev ? [{ label, values: now }, { label: `${label}, period before`, values: prev, kind: "prev" }] : [{ label, values: now }];
 }
 

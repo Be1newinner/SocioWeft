@@ -4,7 +4,7 @@ import { dmUtm, tagUrl } from "../attribution/utm.js";
 import { GraphError } from "../instagram/graph.js";
 import { buttonMessage, Messenger, quickReplyMessage, textMessage, type Button, type OutMessage } from "./messenger.js";
 import { cleanEmail, cleanPhone, fill, matchesText, type Rule, type Trigger } from "./rules.js";
-import type { AutomationStore, Contact, Route, Step } from "./store.js";
+import { isFacebook, type AutomationStore, type Contact, type Route, type Step } from "./store.js";
 
 /**
  * Runs the rules on what Instagram's webhooks report. A comment that matches
@@ -12,6 +12,9 @@ import type { AutomationStore, Contact, Route, Step } from "./store.js";
  * Tapping its button is a message from them, which opens Instagram's 24-hour
  * window; only then can the follow check, the question and the link follow.
  * DM, story reply and story mention rules start inside that window already.
+ *
+ * A Facebook Page works the same way through Messenger, with the Page's id in
+ * place of the Instagram account's (igUserId) and the Messenger id as igsid.
  */
 
 export type IgEvent =
@@ -57,7 +60,7 @@ export function parseWebhook(body: unknown): IgEvent[] {
     entry?: {
       id?: string;
       time?: number;
-      changes?: { field?: string; value?: { id?: string; text?: string; from?: { id?: string; username?: string }; media?: { id?: string } } }[];
+      changes?: { field?: string; value?: { id?: string; text?: string; from?: { id?: string; username?: string; name?: string }; media?: { id?: string }; item?: string; verb?: string; comment_id?: string; post_id?: string; message?: string } }[];
       messaging?: {
         sender?: { id?: string };
         recipient?: { id?: string };
@@ -67,13 +70,30 @@ export function parseWebhook(body: unknown): IgEvent[] {
       }[];
     }[];
   };
-  if (b?.object !== "instagram" || !Array.isArray(b.entry)) return [];
+  if ((b?.object !== "instagram" && b?.object !== "page") || !Array.isArray(b.entry)) return [];
+  const page = b.object === "page";
   const out: IgEvent[] = [];
   for (const e of b.entry.slice(0, 100)) {
     const igUserId = String(e.id ?? "");
     if (!/^\d{1,30}$/.test(igUserId)) continue;
     for (const ch of e.changes ?? []) {
       const v = ch.value;
+      if (page) {
+        // A Page's feed reports posts, likes and edits too; only new comments count.
+        if (ch.field !== "feed" || v?.item !== "comment" || v.verb !== "add" || !v.comment_id || !v.from?.id) continue;
+        out.push({
+          kind: "comment",
+          igUserId,
+          live: false,
+          commentId: String(v.comment_id),
+          mediaId: v.post_id ? String(v.post_id) : null,
+          text: String(v.message ?? "").slice(0, 2200),
+          fromId: String(v.from.id),
+          fromUsername: v.from.name ?? null,
+          time: Number(e.time ?? 0),
+        });
+        continue;
+      }
       if ((ch.field !== "comments" && ch.field !== "live_comments") || !v?.id || !v.from?.id) continue;
       out.push({
         kind: "comment",
@@ -115,6 +135,11 @@ export function parseWebhook(body: unknown): IgEvent[] {
 const brief = (e: unknown) => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 const rateLimited = (e: unknown) => e instanceof GraphError && (e.status === 429 || (e.code !== undefined && RATE_CODES.has(e.code)));
 
+type Ctx = { route: Route };
+const platform = (c: Ctx) => (isFacebook(c.route) ? "Facebook" : "Instagram");
+/** Instagram handles take an @; Facebook names don't. */
+const at = (c: Ctx) => (isFacebook(c.route) ? "" : "@");
+
 export class Engine {
   private readonly now: () => number;
   constructor(private readonly d: EngineDeps) {
@@ -127,7 +152,7 @@ export class Engine {
       try {
         await this.one(ev);
       } catch (e) {
-        console.error(`Automation failed on ${ev.kind} for Instagram ${ev.igUserId}:`, e);
+        console.error(`Automation failed on ${ev.kind} for ${ev.igUserId}:`, e);
       }
     }
   }
@@ -137,7 +162,13 @@ export class Engine {
     if (!route || !route.enabled || !route.pageToken) return null;
     // An account the owner disabled sends nothing.
     if (await this.d.store.disabled(route.accountId)) return null;
-    const ig = (await this.d.store.connections(route.accountId)).instagram;
+    const conn = await this.d.store.connections(route.accountId);
+    if (isFacebook(route)) {
+      // Only while the Page is still connected, with its current token.
+      const page = conn.facebook?.pages.find((p) => p.id === igUserId);
+      return page ? { route, m: new Messenger(page.id, page.token, null, this.d.appSecret, this.d.fetch, true) } : null;
+    }
+    const ig = conn.instagram;
     const userToken = ig && ig.accounts.some((a) => a.id === igUserId) && (!ig.expiresAt || Date.parse(ig.expiresAt) > this.now()) ? ig.token : null;
     return { route, m: new Messenger(route.pageId, route.pageToken, userToken, this.d.appSecret, this.d.fetch) };
   }
@@ -191,7 +222,7 @@ export class Engine {
       }
     }
     if (rule.config.publicReplies.length && !(await this.d.auto.sentBefore(rule.id, `c:${ev.commentId}`, "public_reply"))) {
-      const text = fill(rule.config.publicReplies[Math.floor(Math.random() * rule.config.publicReplies.length)], ev.fromUsername);
+      const text = fill(rule.config.publicReplies[Math.floor(Math.random() * rule.config.publicReplies.length)], ev.fromUsername, at(ctx));
       try {
         await ctx.m.publicReply(ev.commentId, text);
         await this.d.auto.logSend(accountId, ev.igUserId, { ruleId: rule.id, igsid: `c:${ev.commentId}`, step: "public_reply", status: "sent", detail: text });
@@ -199,17 +230,20 @@ export class Engine {
         await this.d.auto.logSend(accountId, ev.igUserId, { ruleId: rule.id, igsid: `c:${ev.commentId}`, step: "public_reply", status: "failed", detail: brief(e) });
       }
     }
-    const text = fill(rule.config.opening.text, ev.fromUsername);
+    const text = fill(rule.config.opening.text, ev.fromUsername, at(ctx));
     const payload = payloadFor(rule.id, "open");
     try {
-      const how = await this.privateReplyWithButton(ctx.m, ev.commentId, text, rule.config.opening.button, payload);
-      await this.log(ctx, rule, ev.fromId, "opening_dm", "sent", how === "button" ? null : `Sent as ${how === "text" ? "plain text" : "quick replies"}: Instagram refused the button`);
-      if (how === "text") await this.d.auto.updateContact(ev.igUserId, ev.fromId, { state: { awaiting: "open", ruleId: rule.id, tries: 0 } });
-      if (rule.config.tag) await this.d.auto.updateContact(ev.igUserId, ev.fromId, { addTag: rule.config.tag });
+      const { how, to } = await this.privateReplyWithButton(ctx.m, ev.commentId, text, rule.config.opening.button, payload);
+      await this.log(ctx, rule, ev.fromId, "opening_dm", "sent", how === "button" ? null : `Sent as ${how === "text" ? "plain text" : "quick replies"}: ${platform(ctx)} refused the button`);
+      // On Facebook the Messenger id may differ from the commenter's: the conversation goes on under the Messenger one.
+      const person = ctx.m.facebook && to ? to : ev.fromId;
+      if (person !== ev.fromId) await this.d.auto.touchContact(accountId, ev.igUserId, person, { username: ev.fromUsername });
+      if (how === "text") await this.d.auto.updateContact(ev.igUserId, person, { state: { awaiting: "open", ruleId: rule.id, tries: 0 } });
+      if (rule.config.tag) await this.d.auto.updateContact(ev.igUserId, person, { addTag: rule.config.tag });
     } catch (e) {
       if (rateLimited(e) && !retry) {
         await this.d.auto.addJob(accountId, ev.igUserId, "event", { ev }, 15 * 60_000);
-        return this.log(ctx, rule, ev.fromId, "opening_dm", "queued", "Instagram asked to slow down; it goes out later");
+        return this.log(ctx, rule, ev.fromId, "opening_dm", "queued", `${platform(ctx)} asked to slow down; it goes out later`);
       }
       await this.log(ctx, rule, ev.fromId, "opening_dm", "failed", brief(e));
       if (rateLimited(e)) throw e;
@@ -220,22 +254,19 @@ export class Engine {
    * The button template first; Instagram's quick replies if the template is
    * refused; plain text as a last resort, where any reply opens the flow.
    */
-  private async privateReplyWithButton(m: Messenger, commentId: string, text: string, label: string, payload: string): Promise<"button" | "quick_reply" | "text"> {
+  private async privateReplyWithButton(m: Messenger, commentId: string, text: string, label: string, payload: string): Promise<{ how: "button" | "quick_reply" | "text"; to?: string }> {
     const refusedFormat = (e: unknown) => e instanceof GraphError && !rateLimited(e) && e.code !== 10 && e.code !== 190;
     try {
-      await m.privateReply(commentId, buttonMessage(text, [{ type: "postback", title: label, payload }]));
-      return "button";
+      return { how: "button", to: (await m.privateReply(commentId, buttonMessage(text, [{ type: "postback", title: label, payload }]))).recipient_id };
     } catch (e) {
       if (!refusedFormat(e)) throw e;
     }
     try {
-      await m.privateReply(commentId, quickReplyMessage(text, [{ title: label, payload }]));
-      return "quick_reply";
+      return { how: "quick_reply", to: (await m.privateReply(commentId, quickReplyMessage(text, [{ title: label, payload }]))).recipient_id };
     } catch (e) {
       if (!refusedFormat(e)) throw e;
     }
-    await m.privateReply(commentId, textMessage(`${text}\n\nReply to this message to get it.`));
-    return "text";
+    return { how: "text", to: (await m.privateReply(commentId, textMessage(`${text}\n\nReply to this message to get it.`))).recipient_id };
   }
 
   /** Whether a comment rule watches this post. A "next post" rule binds to the first post published after it went live. */
@@ -294,7 +325,7 @@ export class Engine {
   /** The steps after the conversation is open: follow check, question, link. */
   private async proceed(ctx: { route: Route; m: Messenger }, rule: Rule, c: Contact, from: "gate" | "ask" | "link"): Promise<void> {
     const cfg = rule.config;
-    if (from === "gate" && cfg.followGate.enabled) {
+    if (from === "gate" && cfg.followGate.enabled && !ctx.m.facebook) {
       let follows: boolean | null = null;
       try {
         const p = await ctx.m.profile(c.igsid);
@@ -315,9 +346,9 @@ export class Engine {
     const askField = cfg.ask.field;
     if (from !== "link" && askField !== "none" && !(askField === "email" ? c.email : c.phone)) {
       await this.d.auto.updateContact(c.igUserId, c.igsid, { state: { awaiting: askField, ruleId: rule.id, tries: 0 } });
-      return this.sendStep(ctx, rule, c, "ask", textMessage(fill(cfg.ask.text, c.username)));
+      return this.sendStep(ctx, rule, c, "ask", textMessage(fill(cfg.ask.text, c.username, at(ctx))));
     }
-    await this.sendStep(ctx, rule, c, "link_dm", await this.linkMessage(ctx.route, rule, c.igsid, fill(cfg.link.text, c.username)));
+    await this.sendStep(ctx, rule, c, "link_dm", await this.linkMessage(ctx.route, rule, c.igsid, fill(cfg.link.text, c.username, at(ctx))));
     if (cfg.followUp.enabled && cfg.link.buttons.length && !(await this.d.auto.sentBefore(rule.id, c.igsid, "follow_up"))) {
       await this.d.auto.addJob(ctx.route.accountId, c.igUserId, "follow_up", { ruleId: rule.id, igsid: c.igsid }, cfg.followUp.delayMinutes * 60_000);
     }
@@ -327,7 +358,7 @@ export class Engine {
     if (!rule.config.link.buttons.length) return textMessage(text);
     const buttons: Button[] = [];
     // UTM tags let GA4 credit the post and rule (src/attribution/utm.ts); links already tagged by hand stay as they are.
-    const utm = dmUtm(rule);
+    const utm = isFacebook(route) ? { ...dmUtm(rule), source: "facebook" } : dmUtm(rule);
     for (const b of rule.config.link.buttons) {
       const dest = tagUrl(b.url, utm);
       const url = this.d.publicUrl ? `${this.d.publicUrl}/r/${await this.d.auto.makeLink(route.accountId, route.igUserId, rule.id, igsid, dest)}` : dest;
@@ -340,7 +371,7 @@ export class Engine {
   private async sendStep(ctx: { route: Route; m: Messenger }, rule: Rule, c: Contact, step: Step, msg: OutMessage): Promise<void> {
     const fresh = (await this.d.auto.contact(c.igUserId, c.igsid)) ?? c;
     if (!fresh.lastInboundAt || this.now() - Date.parse(fresh.lastInboundAt) > WINDOW_MS) {
-      return this.log(ctx, rule, c.igsid, step, "skipped", "Outside Instagram's 24-hour window: they haven't messaged in the last day");
+      return this.log(ctx, rule, c.igsid, step, "skipped", `Outside ${platform(ctx)}'s 24-hour window: they haven't messaged in the last day`);
     }
     try {
       await ctx.m.send(c.igsid, msg);
@@ -386,7 +417,7 @@ export class Engine {
       const c = await this.d.auto.contact(igUserId, String(payload.igsid ?? ""));
       if (!rule || !rule.enabled || !rule.config.followUp.enabled || !c) return true;
       if (await this.d.auto.clicked(rule.id, c.igsid)) return true;
-      await this.sendStep(ctx, rule, c, "follow_up", await this.linkMessage(ctx.route, rule, c.igsid, fill(rule.config.followUp.text, c.username)));
+      await this.sendStep(ctx, rule, c, "follow_up", await this.linkMessage(ctx.route, rule, c.igsid, fill(rule.config.followUp.text, c.username, at(ctx))));
       return true;
     }
     return true;

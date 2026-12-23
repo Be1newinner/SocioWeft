@@ -1,6 +1,6 @@
 import type { ServerResponse } from "node:http";
-import { automationStore } from "../automation/webhook.js";
-import { recentMedia, subscribePage, type MediaItem } from "../automation/messenger.js";
+import { automationStore, readAutomationConfig } from "../automation/webhook.js";
+import { ensurePageWebhook, FACEBOOK_SUBSCRIBED_FIELDS, recentMedia, recentPagePosts, subscribePage, type MediaItem } from "../automation/messenger.js";
 import { defaultConfig, isCommentTrigger, LIMITS, ruleFromForm, TRIGGER_LABEL, TRIGGERS, type Rule, type RuleConfig, type Trigger } from "../automation/rules.js";
 import type { AutomationStore, Contact, Route, RuleStats, SendRow } from "../automation/store.js";
 import type { DashboardConfig } from "../external/config.js";
@@ -10,8 +10,8 @@ import { GraphClient, pageForIg } from "../instagram/graph.js";
 import { alert, appShell, APP, esc, field, lamp, tag, when } from "./pages.js";
 
 /**
- * The Automation > Instagram pages: turn automation on for the connected
- * Instagram account, build rules (ManyChat-style comment-to-DM and more),
+ * The Automation > Instagram and Automation > Facebook pages: turn automation
+ * on for the connected Instagram account or Facebook Page, build rules (ManyChat-style comment-to-DM and more),
  * see what they sent, who they reached and what was clicked. Plain forms, no
  * scripts: sections show and hide with CSS alone.
  */
@@ -33,13 +33,24 @@ export interface AutomationCtx {
   cspWithInstagramImages: string;
 }
 
-const BASE = "/automation/instagram";
+/** What differs between the two pages. */
+interface Platform {
+  key: "instagram" | "facebook";
+  name: "Instagram" | "Facebook";
+  base: string;
+  triggers: Trigger[];
+  label: Record<Trigger, string>;
+  help: Record<Trigger, string>;
+  /** How a person or account is written: @handle, or a Facebook name. */
+  at: "@" | "";
+}
+type Ctx = AutomationCtx & { p: Platform };
 
 const NOTICES: Record<string, string> = {
-  on: "Automation is on for this Instagram account. Rules that are live now answer comments and messages.",
+  on: "Automation is on here. Rules that are live now answer comments and messages.",
   paused: "Automation is paused. Nothing is sent until you resume it.",
   resumed: "Automation resumed.",
-  off: "Automation is turned off for this Instagram account. Its rules and contacts are kept.",
+  off: "Automation is turned off here. Its rules and contacts are kept.",
   created: "Automation saved as a draft. Press Go live when it's ready.",
   saved: "Automation saved.",
   live: "Automation is live.",
@@ -112,8 +123,8 @@ textarea:focus{outline:2px solid var(--coral);outline-offset:0;border-color:tran
 const pageHead = (title: string, sub: string, right = "") =>
   `<div class="pagehead"><div><p class="small soft" style="margin:0 0 4px">Automation</p><h1>${esc(title)}</h1><p>${sub}</p></div>${right}</div>`;
 
-function shell(c: AutomationCtx, title: string, main: string, notice?: string | null, error?: string | null): string {
-  return appShell({ account: c.account, active: "automation-instagram", title: `${title} · ${APP}`, main: `${AUTO_STYLE}${main.replace("<!--alerts-->", `${alert("ok", notice)}${alert("error", error)}`)}` });
+function shell(c: Ctx, title: string, main: string, notice?: string | null, error?: string | null): string {
+  return appShell({ account: c.account, active: `automation-${c.p.key}`, title: `${title} · ${APP}`, main: `${AUTO_STYLE}${main.replace("<!--alerts-->", `${alert("ok", notice)}${alert("error", error)}`)}` });
 }
 
 // ---------- Flow summary ----------
@@ -160,67 +171,74 @@ interface Overview {
   webhookReady: boolean;
 }
 
-function overviewPage(c: AutomationCtx, v: Overview, notice?: string | null, error?: string | null): string {
-  const head = pageHead("Instagram", "Answer comments, DMs and story replies with a private DM and your link, like ManyChat: a public reply, an opening DM they tap, an optional follow check and email question, then the link.");
+function overviewPage(c: Ctx, v: Overview, notice?: string | null, error?: string | null): string {
+  const fb = c.p.key === "facebook";
+  const head = pageHead(
+    c.p.name,
+    fb
+      ? "Answer comments on your Page's posts, and Messenger messages, with a private message and your link: a public reply, an opening message they tap, an optional email question, then the link."
+      : "Answer comments, DMs and story replies with a private DM and your link, like ManyChat: a public reply, an opening DM they tap, an optional follow check and email question, then the link.",
+  );
+  const name = v.ig ? `${c.p.at}${esc(v.ig.username)}` : "";
   if (!v.ig) {
     return shell(
       c,
-      "Instagram automation",
-      `${head}<!--alerts--><div class="empty" style="margin-top:20px">${v.metaReady ? `Connect Instagram first, under <a href="/settings#c-instagram">Settings &gt; Connections</a>.` : "Instagram isn't available on this server yet (its Meta app isn't set up)."}</div>`,
+      `${c.p.name} automation`,
+      `${head}<!--alerts--><div class="empty" style="margin-top:20px">${v.metaReady ? `Connect ${fb ? "your Facebook Page" : "Instagram"} first, under <a href="/settings#c-${c.p.key}">Settings &gt; Connections</a>.` : `${c.p.name} isn't available on this server yet (its Meta ${fb ? "login" : "app"} isn't set up).`}</div>`,
       notice,
       error,
     );
   }
   const r = v.route;
-  const setupNote = v.webhookReady ? "" : `<div class="alert error" role="alert"><span>This server isn't receiving Instagram's webhooks yet: set META_WEBHOOK_VERIFY_TOKEN and DASHBOARD_URL, and add the webhook in the Meta app (see the README). Rules can be built meanwhile.</span></div>`;
+  const setupNote = v.webhookReady ? "" : `<div class="alert error" role="alert"><span>This server isn't receiving ${c.p.name}'s webhooks yet: set META_WEBHOOK_VERIFY_TOKEN and DASHBOARD_URL, and add the webhook in the Meta app (see the README). Rules can be built meanwhile.</span></div>`;
   const status = !r
-    ? `<div class="step"><h3>Turn on automation for @${esc(v.ig.username)}</h3>
-        <p class="note">This finds the Facebook Page linked to @${esc(v.ig.username)}, keeps its Page token (encrypted) to send DMs, and turns on the Page's webhooks. Your Meta login needs the instagram_manage_messages, pages_messaging and pages_manage_metadata permissions; if it fails, reconnect Instagram after adding them.</p>
-        ${v.heldElsewhere ? `<p class="note"><strong>Another SocioWeft account runs automation for @${esc(v.ig.username)}.</strong> Turning it on here moves it to this account only if that account no longer has @${esc(v.ig.username)} connected.</p>` : ""}
-        <form method="post" action="${BASE}/setup"><button class="btn primary" type="submit"${v.ig.expired ? " disabled" : ""}>Turn on automation</button></form>${v.ig.expired ? `<p class="note">Instagram's sign-in has expired. <a href="/connect/instagram">Reconnect Instagram</a> first.</p>` : ""}</div>`
-    : `<div class="keyline" style="justify-content:space-between">${lamp(r.enabled ? "on" : "warn")}<span><strong>@${esc(r.username)}</strong> · automation ${r.enabled ? "on" : "paused"}${r.subscribedAt ? "" : " · Page webhooks not confirmed"}</span>
-        <span class="actions"><form method="post" action="${BASE}/pause"><input type="hidden" name="enabled" value="${r.enabled ? "0" : "1"}"><button class="btn" type="submit">${r.enabled ? "Pause all" : "Resume"}</button></form>
-        <form method="post" action="${BASE}/setup"><button class="btn" type="submit">Refresh Page link</button></form>
-        <form method="post" action="${BASE}/disconnect"><button class="btn danger" type="submit">Turn off</button></form></span></div>`;
+    ? `<div class="step"><h3>Turn on automation for ${name}</h3>
+        <p class="note">${fb ? `This turns on Meta's webhooks for the Page, so new comments and Messenger messages reach SocioWeft. Nothing is sent until you make a rule and press Go live. Your Facebook login needs the pages_messaging and pages_manage_metadata permissions; if it fails, reconnect Facebook after adding them.` : `This finds the Facebook Page linked to @${esc(v.ig.username)}, keeps its Page token (encrypted) to send DMs, and turns on the Page's webhooks. Your Meta login needs the instagram_manage_messages, pages_messaging and pages_manage_metadata permissions; if it fails, reconnect Instagram after adding them.`}</p>
+        ${v.heldElsewhere ? `<p class="note"><strong>Another SocioWeft account runs automation for ${name}.</strong> Turning it on here moves it to this account only if that account no longer has ${name} connected.</p>` : ""}
+        <form method="post" action="${c.p.base}/setup"><button class="btn primary" type="submit"${v.ig.expired ? " disabled" : ""}>Turn on automation</button></form>${v.ig.expired ? `<p class="note">Instagram's sign-in has expired. <a href="/connect/instagram">Reconnect Instagram</a> first.</p>` : ""}</div>`
+    : `<div class="keyline" style="justify-content:space-between">${lamp(r.enabled ? "on" : "warn")}<span><strong>${c.p.at}${esc(r.username)}</strong> · automation ${r.enabled ? "on" : "paused"}${r.subscribedAt ? "" : " · Page webhooks not confirmed"}</span>
+        <span class="actions"><form method="post" action="${c.p.base}/pause"><input type="hidden" name="enabled" value="${r.enabled ? "0" : "1"}"><button class="btn" type="submit">${r.enabled ? "Pause all" : "Resume"}</button></form>
+        <form method="post" action="${c.p.base}/setup"><button class="btn" type="submit">Refresh Page link</button></form>
+        <form method="post" action="${c.p.base}/disconnect"><button class="btn danger" type="submit">Turn off</button></form></span></div>`;
 
   const rules = v.rules.length
     ? `<div class="rules">${v.rules
         .map(
           (x) => `<article class="rule"><div class="rule-head"><h3>${lamp(x.enabled ? "on" : "off")}${esc(x.name)}</h3>${tag(x.enabled ? "on" : "off", x.enabled ? "Live" : "Draft")}</div>
-          <p class="small soft">${esc(TRIGGER_LABEL[x.trigger])} · made ${esc(when(x.createdAt))}${x.enabled && x.activatedAt ? ` · live since ${esc(when(x.activatedAt))}` : ""}</p>
+          <p class="small soft">${esc(c.p.label[x.trigger])} · made ${esc(when(x.createdAt))}${x.enabled && x.activatedAt ? ` · live since ${esc(when(x.activatedAt))}` : ""}</p>
           ${flowOf(x)}${statsOf(v.stats[x.id], x)}
-          <div class="actions"><form method="post" action="${BASE}/rules/${esc(x.id)}/toggle"><input type="hidden" name="enabled" value="${x.enabled ? "0" : "1"}"><button class="btn${x.enabled ? "" : " primary"}" type="submit">${x.enabled ? "Stop" : "Go live"}</button></form>
-          <a class="btn" href="${BASE}/rules/${esc(x.id)}">Edit</a>
-          <form method="post" action="${BASE}/rules/${esc(x.id)}/delete"><button class="btn danger" type="submit">Delete</button></form></div></article>`,
+          <div class="actions"><form method="post" action="${c.p.base}/rules/${esc(x.id)}/toggle"><input type="hidden" name="enabled" value="${x.enabled ? "0" : "1"}"><button class="btn${x.enabled ? "" : " primary"}" type="submit">${x.enabled ? "Stop" : "Go live"}</button></form>
+          <a class="btn" href="${c.p.base}/rules/${esc(x.id)}">Edit</a>
+          <form method="post" action="${c.p.base}/rules/${esc(x.id)}/delete"><button class="btn danger" type="submit">Delete</button></form></div></article>`,
         )
         .join("")}</div>`
-    : `<div class="empty">No automations yet. Make one below: the usual one is "Comment a keyword, get the link in DMs".</div>`;
+    : `<div class="empty">No automations yet. Make one below: the usual one is "Comment a keyword, get the link in ${fb ? "Messenger" : "DMs"}".</div>`;
 
-  const picker = `<div class="picker">${TRIGGERS.map((t) => `<a href="${BASE}/new?trigger=${t}"><strong>${esc(TRIGGER_LABEL[t])}</strong><small>${esc(TRIGGER_HELP[t])}</small></a>`).join("")}</div>`;
+  const picker = `<div class="picker">${c.p.triggers.map((t) => `<a href="${c.p.base}/new?trigger=${t}"><strong>${esc(c.p.label[t])}</strong><small>${esc(c.p.help[t])}</small></a>`).join("")}</div>`;
 
   const recent = v.sends.length
-    ? sendsTable(v.sends.slice(0, 15))
+    ? sendsTable(c, v.sends.slice(0, 15))
     : `<div class="empty">Nothing sent yet. Each comment or message a rule answers shows up here.</div>`;
 
   return shell(
     c,
-    "Instagram automation",
+    `${c.p.name} automation`,
     `${head}<!--alerts-->${setupNote}<div class="work">
-    <section class="panel"><header><h2>Status</h2><p>Automation runs for the Instagram account your tools use, picked under Settings.</p></header><div class="body">${status}</div></section>
+    <section class="panel"><header><h2>Status</h2><p>Automation runs for the ${fb ? "Facebook Page" : "Instagram account"} your tools use, picked under Settings.</p></header><div class="body">${status}</div></section>
     <section class="panel" id="rules"><header><h2>Automations</h2><p>The first live automation that matches answers; the rest are skipped for that comment or message.</p></header><div class="body">${rules}<h3 style="margin-top:12px">New automation</h3>${picker}</div></section>
-    <section class="panel"><header><h2>Recent activity</h2><p>${v.contacts} ${v.contacts === 1 ? "contact" : "contacts"} so far. <a href="${BASE}/contacts">Contacts</a> · <a href="${BASE}/activity">All activity</a></p></header><div class="body">${recent}</div></section>
-    <section class="panel"><header><h2>What Instagram allows</h2><p>These limits are Instagram's, not this app's.</p></header><div class="body"><ul class="note" style="margin:0;padding-left:18px;display:grid;gap:6px">
-      <li>A comment gets one private reply, within 7 days (during the broadcast for Live). That's the opening DM.</li>
+    <section class="panel"><header><h2>Recent activity</h2><p>${v.contacts} ${v.contacts === 1 ? "contact" : "contacts"} so far. <a href="${c.p.base}/contacts">Contacts</a> · <a href="${c.p.base}/activity">All activity</a></p></header><div class="body">${recent}</div></section>
+    <section class="panel"><header><h2>What ${c.p.name} allows</h2><p>These limits are ${c.p.name}'s, not this app's.</p></header><div class="body"><ul class="note" style="margin:0;padding-left:18px;display:grid;gap:6px">
+      <li>A comment gets one private reply, within 7 days${fb ? "" : " (during the broadcast for Live)"}. That's the opening message.</li>
       <li>Anything after it waits until they tap the button or write back, and must go within 24 hours of their last message. Follow-ups outside that window are skipped.</li>
-      <li>The follow check uses Instagram's own answer, which it gives only after they message you.</li>
-      <li>Story mentions and replies arrive as DMs, so they can be answered at once.</li>
+      ${fb ? "" : `<li>The follow check uses Instagram's own answer, which it gives only after they message you.</li>
+      <li>Story mentions and replies arrive as DMs, so they can be answered at once.</li>`}
       <li>At most ${esc(String(LIMITS.button))} characters on a button and 3 link buttons per message. Comments past the hourly limit wait in a queue.</li></ul></div></section></div>`,
     notice,
     error,
   );
 }
 
-const TRIGGER_HELP: Record<Trigger, string> = {
+const INSTAGRAM_HELP: Record<Trigger, string> = {
   comment: "Someone comments a keyword on a post or reel; they get your link in DMs.",
   live_comment: "Someone comments during your Live; they get a DM while it's on.",
   dm: "Someone sends you a DM with a keyword.",
@@ -228,20 +246,34 @@ const TRIGGER_HELP: Record<Trigger, string> = {
   story_mention: "Someone mentions you in their story; thank them in DMs.",
 };
 
-function sendsTable(rows: SendRow[]): string {
+const PLATFORMS: Platform[] = [
+  { key: "instagram", name: "Instagram", base: "/automation/instagram", triggers: TRIGGERS, label: TRIGGER_LABEL, help: INSTAGRAM_HELP, at: "@" },
+  {
+    key: "facebook",
+    name: "Facebook",
+    base: "/automation/facebook",
+    triggers: ["comment", "dm"],
+    label: { ...TRIGGER_LABEL, comment: "Comment on a Page post", dm: "Keyword in a Messenger message" },
+    help: { ...INSTAGRAM_HELP, comment: "Someone comments a keyword on your Page's post; they get your link in Messenger.", dm: "Someone messages your Page with a keyword." },
+    at: "",
+  },
+];
+
+function sendsTable(c: Ctx, rows: SendRow[]): string {
   return `<div class="table"><table><thead><tr><th>When</th><th>Who</th><th>Automation</th><th>Step</th><th>Result</th></tr></thead><tbody>${rows
     .map(
       (s) =>
-        `<tr><td data-label="When" class="num">${esc(when(s.at))}</td><td data-label="Who">${s.username ? `@${esc(s.username)}` : s.igsid?.startsWith("c:") ? "comment" : `<span class="mono">${esc(s.igsid ?? "")}</span>`}</td><td data-label="Automation">${esc(s.ruleName ?? "deleted")}</td><td data-label="Step">${esc(STEP_LABEL[s.step] ?? s.step)}${s.detail ? `<span class="err" style="color:var(--ink-soft)">${esc(s.detail)}</span>` : ""}</td><td data-label="Result">${STATUS_TAG[s.status] ?? esc(s.status)}</td></tr>`,
+        `<tr><td data-label="When" class="num">${esc(when(s.at))}</td><td data-label="Who">${s.username ? `${c.p.at}${esc(s.username)}` : s.igsid?.startsWith("c:") ? "comment" : `<span class="mono">${esc(s.igsid ?? "")}</span>`}</td><td data-label="Automation">${esc(s.ruleName ?? "deleted")}</td><td data-label="Step">${esc(STEP_LABEL[s.step] ?? s.step)}${s.detail ? `<span class="err" style="color:var(--ink-soft)">${esc(s.detail)}</span>` : ""}</td><td data-label="Result">${STATUS_TAG[s.status] ?? esc(s.status)}</td></tr>`,
     )
     .join("")}</tbody></table></div>`;
 }
 
 /** The rule builder. `form` holds what was typed when a save was refused. */
-function builderPage(c: AutomationCtx, o: { trigger: Trigger; rule: Rule | null; config: RuleConfig; name: string; media: MediaItem[] | null; mediaError?: string | null; error?: string | null }): string {
+function builderPage(c: Ctx, o: { trigger: Trigger; rule: Rule | null; config: RuleConfig; name: string; media: MediaItem[] | null; mediaError?: string | null; error?: string | null }): string {
   const cfg = o.config;
   const t = o.trigger;
-  const action = o.rule ? `${BASE}/rules/${esc(o.rule.id)}` : `${BASE}/new`;
+  const fb = c.p.key === "facebook";
+  const action = o.rule ? `${c.p.base}/rules/${esc(o.rule.id)}` : `${c.p.base}/new`;
   const checked = (on: boolean) => (on ? " checked" : "");
   const radio = (name: string, value: string, label: string, on: boolean, id = "") => `<label><input type="radio" name="${name}" value="${value}"${id ? ` id="${id}"` : ""}${checked(on)}> ${esc(label)}</label>`;
   const area = (name: string, value: string, max: number = LIMITS.text, rows = 3) => `<textarea name="${name}" maxlength="${max}" rows="${rows}">${esc(value)}</textarea>`;
@@ -253,7 +285,7 @@ function builderPage(c: AutomationCtx, o: { trigger: Trigger; rule: Rule | null;
     t === "comment"
       ? step(
           "Which posts",
-          `<div class="choice">${radio("posts_mode", "all", "Any post or reel", cfg.posts.mode === "all")}${radio("posts_mode", "specific", "Specific posts or reels", cfg.posts.mode === "specific", "pm-specific")}${radio("posts_mode", "next", "Your next post or reel", cfg.posts.mode === "next")}</div>
+          `<div class="choice">${radio("posts_mode", "all", fb ? "Any post" : "Any post or reel", cfg.posts.mode === "all")}${radio("posts_mode", "specific", fb ? "Specific posts" : "Specific posts or reels", cfg.posts.mode === "specific", "pm-specific")}${radio("posts_mode", "next", fb ? "Your next post" : "Your next post or reel", cfg.posts.mode === "next")}</div>
           <p class="note">"Next post" waits for the first post you publish after the automation goes live, then sticks to it.</p>
           <div class="opt opt-media">${
             o.media === null
@@ -291,12 +323,13 @@ function builderPage(c: AutomationCtx, o: { trigger: Trigger; rule: Rule | null;
   const opening = isCommentTrigger(t)
     ? step(
         "Opening DM (required)",
-        `<p class="note">Instagram lets you send one private reply to a comment. When they tap its button, the conversation opens and the rest can follow. {username} becomes their @handle.</p>
+        `<p class="note">${c.p.name} lets you send one private reply to a comment. When they tap its button, the conversation opens and the rest can follow. {username} becomes their ${fb ? "name" : "@handle"}.</p>
         ${field("Message", area("opening_text", cfg.opening.text))}${field("Button", input("opening_button", cfg.opening.button, LIMITS.button, " required"), `up to ${LIMITS.button} characters`)}`,
       )
     : "";
 
-  const gate = step(
+  // Facebook has no way to check whether someone follows the Page.
+  const gate = fb ? "" : step(
     "Ask them to follow",
     `<label class="toggle"><input type="checkbox" name="gate" value="1" id="gate"${checked(cfg.followGate.enabled)}> Only send the link to followers</label>
     <div class="opt opt-gate"><p class="note">Checked with Instagram's own answer. People who don't follow get this message with a button to tap once they do (asked at most 3 times).</p>
@@ -321,7 +354,7 @@ function builderPage(c: AutomationCtx, o: { trigger: Trigger; rule: Rule | null;
   const followUp = step(
     "Follow up",
     `<label class="toggle"><input type="checkbox" name="followup" value="1" id="fu"${checked(cfg.followUp.enabled)}> Send a nudge if no link was opened</label>
-    <div class="opt opt-fu"><div class="fields">${field("After (minutes)", `<input name="followup_delay" type="number" min="${LIMITS.delayMin}" max="${LIMITS.delayMax}" value="${cfg.followUp.delayMinutes}">`, "10 to 1380")}</div>${field("Message", area("followup_text", cfg.followUp.text, LIMITS.text, 2))}<p class="note">It goes with the same link buttons, and only while Instagram's 24-hour window is open.</p></div>`,
+    <div class="opt opt-fu"><div class="fields">${field("After (minutes)", `<input name="followup_delay" type="number" min="${LIMITS.delayMin}" max="${LIMITS.delayMax}" value="${cfg.followUp.delayMinutes}">`, "10 to 1380")}</div>${field("Message", area("followup_text", cfg.followUp.text, LIMITS.text, 2))}<p class="note">It goes with the same link buttons, and only while ${c.p.name}'s 24-hour window is open.</p></div>`,
   );
 
   const extras = step(
@@ -330,31 +363,31 @@ function builderPage(c: AutomationCtx, o: { trigger: Trigger; rule: Rule | null;
     ${field("Tag new contacts", input("tag", cfg.tag, LIMITS.tag, ` placeholder="lead-ebook"`), "optional")}`,
   );
 
-  const title = o.rule ? `Edit: ${o.rule.name}` : `New: ${TRIGGER_LABEL[t]}`;
+  const title = o.rule ? `Edit: ${o.rule.name}` : `New: ${c.p.label[t]}`;
   return shell(
     c,
     title,
-    `${pageHead(title, esc(TRIGGER_HELP[t]), `<a class="btn" href="${BASE}">Back</a>`)}<!--alerts-->
+    `${pageHead(title, esc(c.p.help[t]), `<a class="btn" href="${c.p.base}">Back</a>`)}<!--alerts-->
     <form method="post" action="${action}" class="builder"><input type="hidden" name="trigger" value="${t}">
-      <div class="step">${field("Name", input("name", o.name, LIMITS.name, ` placeholder="${esc(TRIGGER_LABEL[t])}"`))}</div>
+      <div class="step">${field("Name", input("name", o.name, LIMITS.name, ` placeholder="${esc(c.p.label[t])}"`))}</div>
       ${posts}${match}${publicReply}${opening}${gate}${ask}${link}${followUp}${extras}
-      <div class="sticky"><button class="btn primary" type="submit" name="golive" value="1">${o.rule?.enabled ? "Save" : "Save and go live"}</button>${o.rule?.enabled ? "" : `<button class="btn" type="submit" name="golive" value="0">Save as draft</button>`}<a class="btn" href="${BASE}">Cancel</a></div>
+      <div class="sticky"><button class="btn primary" type="submit" name="golive" value="1">${o.rule?.enabled ? "Save" : "Save and go live"}</button>${o.rule?.enabled ? "" : `<button class="btn" type="submit" name="golive" value="0">Save as draft</button>`}<a class="btn" href="${c.p.base}">Cancel</a></div>
     </form>`,
     null,
     o.error,
   );
 }
 
-function contactsPage(c: AutomationCtx, list: Contact[]): string {
+function contactsPage(c: Ctx, list: Contact[]): string {
   const body = list.length
-    ? `<div class="table"><table><thead><tr><th>Who</th><th>Email</th><th>Phone</th><th>Follows</th><th>Tags</th><th>Last seen</th></tr></thead><tbody>${list
+    ? `<div class="table"><table><thead><tr><th>Who</th><th>Email</th><th>Phone</th>${c.p.at ? "<th>Follows</th>" : ""}<th>Tags</th><th>Last seen</th></tr></thead><tbody>${list
         .map(
           (x) =>
-            `<tr><td data-label="Who">${x.username ? `@${esc(x.username)}` : `<span class="mono">${esc(x.igsid)}</span>`}</td><td data-label="Email">${esc(x.email ?? "")}</td><td data-label="Phone">${esc(x.phone ?? "")}</td><td data-label="Follows">${x.follows === null ? "" : x.follows ? "Yes" : "No"}</td><td data-label="Tags">${esc(x.tags.join(", "))}</td><td data-label="Last seen" class="num">${esc(when(x.lastSeenAt))}</td></tr>`,
+            `<tr><td data-label="Who">${x.username ? `${c.p.at}${esc(x.username)}` : `<span class="mono">${esc(x.igsid)}</span>`}</td><td data-label="Email">${esc(x.email ?? "")}</td><td data-label="Phone">${esc(x.phone ?? "")}</td>${c.p.at ? `<td data-label="Follows">${x.follows === null ? "" : x.follows ? "Yes" : "No"}</td>` : ""}<td data-label="Tags">${esc(x.tags.join(", "))}</td><td data-label="Last seen" class="num">${esc(when(x.lastSeenAt))}</td></tr>`,
         )
         .join("")}</tbody></table></div>`
     : `<div class="empty">No contacts yet. Everyone an automation answers is listed here.</div>`;
-  return shell(c, "Contacts", `${pageHead("Contacts", "Everyone your Instagram automations answered, with what they shared.", `<span class="actions"><a class="btn" href="${BASE}/contacts.csv">Download CSV</a><a class="btn" href="${BASE}">Back</a></span>`)}<!--alerts--><div class="work">${body}</div>`);
+  return shell(c, "Contacts", `${pageHead("Contacts", `Everyone your ${c.p.name} automations answered, with what they shared.`, `<span class="actions"><a class="btn" href="${c.p.base}/contacts.csv">Download CSV</a><a class="btn" href="${c.p.base}">Back</a></span>`)}<!--alerts--><div class="work">${body}</div>`);
 }
 
 const csvCell = (v: unknown) => {
@@ -371,18 +404,26 @@ export async function trackedLink(store: ExternalStore, route: string): Promise<
   return m ? automationStore(store).click(m[1]) : null;
 }
 
-/** Handles /automation/instagram…; false when the route isn't one of these. */
-export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
-  const { route, method, account, store, res } = c;
-  if (route === "automation" && method === "GET") return void c.redirect(res, BASE), true;
-  if (route !== "automation/instagram" && !route.startsWith("automation/instagram/")) return false;
+/** Handles /automation/instagram… and /automation/facebook…; false when the route isn't one of these. */
+export async function handleAutomation(ctx: AutomationCtx): Promise<boolean> {
+  const { route, method, account, store, res } = ctx;
+  if (route === "automation" && method === "GET") return void ctx.redirect(res, PLATFORMS[0].base), true;
+  const p = PLATFORMS.find((x) => `/${route}` === x.base || `/${route}`.startsWith(`${x.base}/`));
+  if (!p) return false;
+  const c: Ctx = { ...ctx, p };
+  const fb = p.key === "facebook";
   const auto = automationStore(store);
-  const conn = (await store.connections(account.id)).instagram;
-  const ig = conn ? { igUserId: conn.igUserId, username: conn.username, expired: Boolean(conn.expiresAt && Date.parse(conn.expiresAt) <= Date.now()) } : null;
-  const sub = route.slice(BASE.length - 1).replace(/^\/+/, "");
+  const connections = await store.connections(account.id);
+  const fbPage = connections.facebook?.pages.find((x) => x.id === connections.facebook!.pageId) ?? null;
+  const conn = connections.instagram;
+  /** The Instagram account, or the Facebook Page (its id and name in the same places). */
+  const ig = fb ? (fbPage ? { igUserId: fbPage.id, username: fbPage.name, expired: false } : null) : conn ? { igUserId: conn.igUserId, username: conn.username, expired: Boolean(conn.expiresAt && Date.parse(conn.expiresAt) <= Date.now()) } : null;
+  const sub = route.slice(p.base.length - 1).replace(/^\/+/, "");
   const notice = NOTICES[c.query.get("n") ?? ""];
-  const back = (n: string) => c.redirect(res, `${BASE}?n=${n}`);
-  const appSecret = c.config.meta?.appSecret ?? null;
+  const back = (n: string) => c.redirect(res, `${c.p.base}?n=${n}`);
+  const metaApp = fb ? (c.config.metaPages ?? null) : c.config.meta;
+  const appSecret = metaApp?.appSecret ?? null;
+  const target = ig ? `automation ${p.key} ${p.at}${ig.username}` : "";
 
   const overview = async (error?: string | null, status = 200) => {
     const route = ig ? await auto.route(ig.igUserId) : null;
@@ -391,14 +432,33 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
     c.html(
       res,
       status,
-      overviewPage(c, { ig, metaReady: Boolean(c.config.meta), route: mine, heldElsewhere: Boolean(route && !mine), rules, stats, sends, contacts: contacts.length, webhookReady: Boolean(process.env.META_WEBHOOK_VERIFY_TOKEN && c.config.publicUrl) }, error ? null : notice, error),
+      overviewPage(c, { ig, metaReady: Boolean(metaApp), route: mine, heldElsewhere: Boolean(route && !mine), rules, stats, sends, contacts: contacts.length, webhookReady: Boolean(process.env.META_WEBHOOK_VERIFY_TOKEN && c.config.publicUrl) }, error ? null : notice, error),
     );
     return true;
   };
 
   if (sub === "" && method === "GET") return overview();
-  if (!ig) return overview("Connect Instagram first, under Settings > Connections.", 400);
+  if (!ig) return overview(`Connect ${fb ? "your Facebook Page" : "Instagram"} first, under Settings > Connections.`, 400);
 
+  if (fb && sub === "setup" && method === "POST") {
+    const verifyToken = readAutomationConfig().verifyToken;
+    if (!fbPage || !metaApp || !c.config.publicUrl || !verifyToken) return overview("This server can't receive Facebook's webhooks yet: set META_WEBHOOK_VERIFY_TOKEN and DASHBOARD_URL first.", 503);
+    const held = await auto.route(fbPage.id);
+    const takeOver = Boolean(held && held.accountId !== account.id);
+    if (takeOver && (await store.connections(held!.accountId)).facebook?.pages.some((x) => x.id === fbPage.id)) {
+      return overview(`Another SocioWeft account already runs automation for ${fbPage.name}. It must turn it off there first.`, 409);
+    }
+    try {
+      await ensurePageWebhook(metaApp, `${c.config.publicUrl}/api/meta-webhook`, verifyToken, c.fetch);
+      await subscribePage(new GraphClient(fbPage.token, appSecret, c.fetch, "Facebook"), fbPage.id, metaApp.appId, FACEBOOK_SUBSCRIBED_FIELDS);
+    } catch (e) {
+      await store.log(account.id, { who: account.email, tool: null, resource: "settings", target, outcome: "failed", error: (e as Error).message, params: { on: true } });
+      return overview(`Automation wasn't turned on: ${(e as Error).message} The Facebook login needs the pages_messaging and pages_manage_metadata permissions; after adding them, press Reconnect Facebook under Settings.`, 502);
+    }
+    await auto.setRoute(account.id, { igUserId: fbPage.id, username: fbPage.name, pageId: fbPage.id, pageToken: fbPage.token, subscribed: true }, takeOver);
+    await store.log(account.id, { who: account.email, tool: null, resource: "settings", target, outcome: "applied", params: { on: true } });
+    return back("on"), true;
+  }
   if (sub === "setup" && method === "POST") {
     if (ig.expired || !conn) return overview("Instagram's sign-in has expired. Reconnect Instagram under Settings first.", 400);
     const user = new GraphClient(conn.token, appSecret, c.fetch);
@@ -411,7 +471,7 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
     let subscribed = true;
     let subscribeError: string | null = null;
     try {
-      await subscribePage(user.withToken(page.pageToken), page.pageId);
+      await subscribePage(user.withToken(page.pageToken), page.pageId, c.config.meta?.appId ?? "");
     } catch (e) {
       subscribed = false;
       subscribeError = (e as Error).message;
@@ -424,7 +484,7 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
       if (!takeOver) return overview(`Another SocioWeft account already runs automation for @${ig.username}. It must turn it off there first.`, 409);
     }
     await auto.setRoute(account.id, { igUserId: ig.igUserId, username: ig.username, pageId: page.pageId, pageToken: page.pageToken, subscribed }, takeOver);
-    await store.log(account.id, { who: account.email, tool: null, resource: "settings", target: `automation instagram @${ig.username}`, outcome: subscribed ? "applied" : "failed", error: subscribeError, params: { on: true } });
+    await store.log(account.id, { who: account.email, tool: null, resource: "settings", target, outcome: subscribed ? "applied" : "failed", error: subscribeError, params: { on: true } });
     if (!subscribed) return overview(`Automation is on, but Meta refused to turn on the Page's webhooks: ${subscribeError}. Check the Meta app's permissions (pages_manage_metadata), reconnect Instagram, then press Refresh Page link.`, 502);
     return back("on"), true;
   }
@@ -442,11 +502,18 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
   }
   if (sub === "disconnect" && method === "POST") {
     await auto.removeRoute(account.id, ig.igUserId);
-    await store.log(account.id, { who: account.email, tool: null, resource: "settings", target: `automation instagram @${ig.username}`, outcome: "applied", params: { on: false } });
+    await store.log(account.id, { who: account.email, tool: null, resource: "settings", target, outcome: "applied", params: { on: false } });
     return back("off"), true;
   }
 
   const loadMedia = async (): Promise<{ media: MediaItem[] | null; mediaError: string | null }> => {
+    if (fbPage && fb) {
+      try {
+        return { media: await recentPagePosts(new GraphClient(fbPage.token, appSecret, c.fetch, "Facebook"), fbPage.id), mediaError: null };
+      } catch (e) {
+        return { media: null, mediaError: `Couldn't list your posts: ${(e as Error).message}` };
+      }
+    }
     if (!conn || ig.expired) return { media: null, mediaError: "Instagram's sign-in has expired, so your posts can't be listed. Reconnect Instagram under Settings." };
     try {
       return { media: await recentMedia(new GraphClient(conn.token, appSecret, c.fetch), ig.igUserId), mediaError: null };
@@ -479,13 +546,14 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
   };
 
   if (sub === "new" && method === "GET") {
-    const t = (TRIGGERS as string[]).includes(c.query.get("trigger") ?? "") ? (c.query.get("trigger") as Trigger) : "comment";
+    const t = (p.triggers as string[]).includes(c.query.get("trigger") ?? "") ? (c.query.get("trigger") as Trigger) : "comment";
     return builder({ trigger: t, rule: null, config: defaultConfig(t), name: "" });
   }
   if (sub === "new" && method === "POST") {
     const parsed = ruleFromForm(get, c.all);
-    const t = (TRIGGERS as string[]).includes(get("trigger")) ? (get("trigger") as Trigger) : "comment";
+    const t = (p.triggers as string[]).includes(get("trigger")) ? (get("trigger") as Trigger) : "comment";
     if ("error" in parsed) return builder({ trigger: t, rule: null, config: typed(t), name: get("name"), error: parsed.error }, 400);
+    if (!p.triggers.includes(parsed.trigger)) return builder({ trigger: t, rule: null, config: typed(t), name: get("name"), error: `${p.name} doesn't have that trigger.` }, 400);
     let rule: Rule;
     try {
       rule = await auto.createRule(account.id, ig.igUserId, parsed);
@@ -500,7 +568,7 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
   const m = /^rules\/(rule_[A-Za-z0-9_-]{6,40})(?:\/(toggle|delete))?$/.exec(sub);
   if (m) {
     const rule = await auto.rule(account.id, m[1]);
-    if (!rule || rule.igUserId !== ig.igUserId) return overview("No such automation for this Instagram account.", 404);
+    if (!rule || rule.igUserId !== ig.igUserId) return overview("No such automation here.", 404);
     if (!m[2] && method === "GET") return builder({ trigger: rule.trigger, rule, config: rule.config, name: rule.name });
     if (!m[2] && method === "POST") {
       const parsed = ruleFromForm(get, c.all);
@@ -532,12 +600,12 @@ export async function handleAutomation(c: AutomationCtx): Promise<boolean> {
     const csv = [["username", "igsid", "email", "phone", "follows", "tags", "first_seen", "last_seen"], ...rows.map((x) => [x.username, x.igsid, x.email, x.phone, x.follows === null ? "" : x.follows, x.tags.join(" "), x.firstSeenAt, x.lastSeenAt])]
       .map((r) => r.map(csvCell).join(","))
       .join("\r\n");
-    res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="instagram-contacts-${ig.username.replace(/[^\w.-]/g, "")}.csv"`, "cache-control": "no-store", "x-content-type-options": "nosniff" }).end(csv);
+    res.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${p.key}-contacts-${ig.username.replace(/[^\w.-]/g, "")}.csv"`, "cache-control": "no-store", "x-content-type-options": "nosniff" }).end(csv);
     return true;
   }
   if (sub === "activity" && method === "GET") {
     const rows = await auto.recentSends(account.id, ig.igUserId, 300);
-    c.html(res, 200, shell(c, "Automation activity", `${pageHead("Activity", "The latest 300 steps your automations took, and why any were skipped.", `<a class="btn" href="${BASE}">Back</a>`)}<!--alerts--><div class="work">${rows.length ? sendsTable(rows) : `<div class="empty">Nothing yet.</div>`}</div>`));
+    c.html(res, 200, shell(c, "Automation activity", `${pageHead("Activity", "The latest 300 steps your automations took, and why any were skipped.", `<a class="btn" href="${c.p.base}">Back</a>`)}<!--alerts--><div class="work">${rows.length ? sendsTable(c, rows) : `<div class="empty">Nothing yet.</div>`}</div>`));
     return true;
   }
   return false;

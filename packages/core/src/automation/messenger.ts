@@ -1,5 +1,5 @@
 import type { FetchLike } from "../gate.js";
-import { GraphClient } from "../instagram/graph.js";
+import { GraphClient, type MetaApp } from "../instagram/graph.js";
 
 /**
  * The Instagram Messaging calls automation makes, through Meta's Graph API
@@ -9,7 +9,9 @@ import { GraphClient } from "../instagram/graph.js";
  */
 
 /** Page fields to subscribe; the Instagram fields themselves (comments, messages…) are picked in the Meta app's Webhooks settings. */
-export const PAGE_SUBSCRIBED_FIELDS = "feed";
+export const PAGE_SUBSCRIBED_FIELDS = ["feed"];
+/** What Facebook Page automation listens to: comments (feed), Messenger messages and button taps. */
+export const FACEBOOK_SUBSCRIBED_FIELDS = ["feed", "messages", "messaging_postbacks"];
 
 export type Button = { type: "postback"; title: string; payload: string } | { type: "web_url"; title: string; url: string };
 
@@ -48,9 +50,12 @@ export class Messenger {
     userToken: string | null,
     appSecret: string | null,
     fetchImpl: FetchLike = fetch,
+    /** Facebook Page automation: comments and posts are the Page's own, not Instagram's. */
+    readonly facebook = false,
   ) {
-    this.page = new GraphClient(pageToken, appSecret, fetchImpl);
-    this.user = new GraphClient(userToken ?? pageToken, appSecret, fetchImpl);
+    const service = facebook ? "Facebook" : "Instagram";
+    this.page = new GraphClient(pageToken, appSecret, fetchImpl, service);
+    this.user = new GraphClient(userToken ?? pageToken, appSecret, fetchImpl, service);
   }
 
   /** The private reply to a comment: one per comment, within 7 days (during the broadcast for Live). */
@@ -71,18 +76,49 @@ export class Messenger {
 
   /** A public reply under the comment, as the account. */
   publicReply(commentId: string, text: string) {
-    return this.user.post<{ id?: string }>(`/${commentId}/replies`, { message: text });
+    return this.user.post<{ id?: string }>(`/${commentId}/${this.facebook ? "comments" : "replies"}`, { message: text });
   }
 
   async mediaTimestamp(mediaId: string): Promise<string | null> {
-    return (await this.user.get<{ timestamp?: string }>(`/${mediaId}`, { fields: "timestamp" })).timestamp ?? null;
+    const field = this.facebook ? "created_time" : "timestamp";
+    return (await this.user.get<Record<string, string | undefined>>(`/${mediaId}`, { fields: field }))[field] ?? null;
   }
 }
 
-/** Turns on webhooks for the Page (needs pages_manage_metadata). */
-export async function subscribePage(page: GraphClient, pageId: string): Promise<void> {
-  const r = await page.post<{ success?: boolean }>(`/${pageId}/subscribed_apps`, { subscribed_fields: PAGE_SUBSCRIBED_FIELDS });
+/**
+ * Turns on webhooks for the Page (needs pages_manage_metadata). Meta replaces
+ * the whole list, and Instagram and Facebook automation can share a Page, so
+ * the fields already on for this app are kept.
+ */
+export async function subscribePage(page: GraphClient, pageId: string, appId: string, want: string[] = PAGE_SUBSCRIBED_FIELDS): Promise<void> {
+  const now = await page.get<{ data?: { id?: string; subscribed_fields?: string[] }[] }>(`/${pageId}/subscribed_apps`);
+  const have = (now.data ?? []).find((a) => a.id === appId)?.subscribed_fields ?? [];
+  const r = await page.post<{ success?: boolean }>(`/${pageId}/subscribed_apps`, { subscribed_fields: [...new Set([...have, ...want])].join(",") });
   if (r.success === false) throw new Error("Meta didn't turn on webhooks for the Page.");
+}
+
+/**
+ * Makes sure the Meta app itself sends Page webhooks to this server, with the
+ * app's own token. An app has one address for Pages: another one already set
+ * is left alone and reported.
+ */
+export async function ensurePageWebhook(app: MetaApp, callbackUrl: string, verifyToken: string, fetchImpl: FetchLike = fetch): Promise<void> {
+  const client = new GraphClient(`${app.appId}|${app.appSecret}`, app.appSecret, fetchImpl, "Facebook");
+  const res = await client.get<{ data?: { object?: string; callback_url?: string; active?: boolean; fields?: { name?: string }[] }[] }>(`/${app.appId}/subscriptions`);
+  const page = (res.data ?? []).find((s) => s.object === "page");
+  if (page?.callback_url && page.callback_url !== callbackUrl) throw new Error(`The Meta app already sends Page webhooks to another address (${new URL(page.callback_url).host}). Change it under the app's Webhooks > Page first.`);
+  const have = (page?.fields ?? []).flatMap((f) => (f.name ? [f.name] : []));
+  if (page?.active && FACEBOOK_SUBSCRIBED_FIELDS.every((f) => have.includes(f))) return;
+  await client.post(`/${app.appId}/subscriptions`, { object: "page", callback_url: callbackUrl, verify_token: verifyToken, include_values: "true", fields: [...new Set([...have, ...FACEBOOK_SUBSCRIBED_FIELDS])].join(",") });
+}
+
+/** The Page's latest posts, for picking which ones a rule watches. */
+export async function recentPagePosts(page: GraphClient, pageId: string, limit = 24): Promise<MediaItem[]> {
+  const res = await page.get<{ data?: { id: string; message?: string; created_time?: string; full_picture?: string; permalink_url?: string }[] }>(`/${pageId}/published_posts`, {
+    fields: "id,message,created_time,full_picture,permalink_url",
+    limit: String(limit),
+  });
+  return (res.data ?? []).map((p) => ({ id: p.id, caption: (p.message ?? "").slice(0, 140), type: "POST", product: "", permalink: p.permalink_url ?? "", thumb: p.full_picture ?? null, timestamp: p.created_time ?? null }));
 }
 
 /** The account's latest posts and reels, for picking which ones a rule watches. */

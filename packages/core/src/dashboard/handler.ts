@@ -8,6 +8,9 @@ import type { FetchLike } from "../gate.js";
 import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { listSites } from "../google/searchConsole.js";
 import { facebookConnect } from "../facebook/pages.js";
+import { linkedinAuthUrl, linkedinConnect } from "../linkedin/api.js";
+import { forgetLinkedIn } from "../linkedin/data.js";
+import { handleLinkedIn } from "../linkedin/routes.js";
 import { metaAuthUrl, metaConnect } from "../instagram/graph.js";
 import { checkAuthorize, formActionSource, handleOAuthApi } from "../oauth/server.js";
 import { handleSchedulerInbox } from "./schedulerInbox.js";
@@ -92,6 +95,8 @@ const NOTICES: Record<string, string> = {
   igsaved: "Instagram account saved.",
   facebook: "Facebook connected. The tools use the Page picked below unless you name another.",
   fbsaved: "Facebook Page saved.",
+  linkedin: "LinkedIn connected. Open Insights > LinkedIn for the report.",
+  lisaved: "LinkedIn Page saved.",
   refreshed: "Property list refreshed.",
   verified: "Email confirmed. Sign in to start.",
   reset: "Password changed. Sign in with it.",
@@ -114,6 +119,8 @@ const NOTICE_PAGE: Record<string, string> = {
   igsaved: "/settings",
   facebook: "/settings",
   fbsaved: "/settings",
+  linkedin: "/settings",
+  lisaved: "/settings",
   refreshed: "/settings",
   reports: "/settings",
   reportsent: "/settings",
@@ -241,6 +248,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const googleReady = Boolean(config.google && config.publicUrl && !setupProblem);
   const metaReady = Boolean(config.meta && config.publicUrl && !setupProblem);
   const facebookReady = Boolean(config.metaPages && config.publicUrl && !setupProblem);
+  const linkedinReady = Boolean(config.linkedin && config.publicUrl && !setupProblem);
   const emailReady = Boolean(mailer && !setupProblem);
   const authOpts = { googleReady, emailReady, setupProblem };
 
@@ -395,7 +403,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const startGoogle = (flow: GoogleFlow, extraCookies: string[] = [], state = randomBytes(24).toString("base64url")) => {
     return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": [cookie(config, STATE_COOKIE, `${flow}.${state}`, 600), ...extraCookies] });
   };
-  const stateOk = (flow: GoogleFlow | "instagram" | "facebook") => {
+  const stateOk = (flow: GoogleFlow | "instagram" | "facebook" | "linkedin") => {
     const got = `${flow}.${query.get("state") ?? ""}`;
     const want = cookies[STATE_COOKIE] ?? "";
     return got.length === want.length && want.startsWith(`${flow}.`) && timingSafeEqual(Buffer.from(got), Buffer.from(want));
@@ -501,7 +509,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return html(
       res,
       status,
-      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, facebookReady, allowUrlTokens: config.allowUrlTokens !== false, reports, overview, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, facebookReady, linkedinReady, allowUrlTokens: config.allowUrlTokens !== false, reports, overview, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -616,9 +624,10 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!val("apiKey")) return home({ error: "Paste the Google API key." }, 400);
     return saved("pagespeed", { apiKey: val("apiKey") });
   }
-  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed|instagram|facebook)\/remove$/.exec(route);
+  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed|instagram|facebook|linkedin)\/remove$/.exec(route);
   if (removeMatch && method === "POST") {
     await store.removeConnection(account.id, removeMatch[1] as keyof Connections);
+    if (removeMatch[1] === "linkedin") await forgetLinkedIn(store, account.id);
     await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${removeMatch[1]}`, outcome: "applied", params: { removed: true } });
     return redirect(res, done("removed"));
   }
@@ -626,7 +635,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // Google connection.
   const listGoogleSites = deps.listGoogleSites ?? (googleReady ? defaultListGoogleSites(config) : null);
   // These GETs change the workspace's connections, so the role check that guards POSTs applies to them too.
-  if (/^connect\/(google|instagram|facebook)(\/callback)?$/.test(route) && role === "viewer") return home({ error: "You're a viewer in this workspace, so you can't change its connections." }, 403);
+  if (/^connect\/(google|instagram|facebook|linkedin)(\/callback)?$/.test(route) && role === "viewer") return home({ error: "You're a viewer in this workspace, so you can't change its connections." }, 403);
   // The OAuth state names the workspace the flow started in; a callback that lands while another one is selected is refused.
   const connectState = () => `${account.id}~${randomBytes(24).toString("base64url")}`;
   const sameWorkspace = () => (query.get("state") ?? "").startsWith(`${account.id}~`);
@@ -726,6 +735,37 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return saved("facebook", { ...fb, pageId: pick.id }, "fbsaved");
   }
 
+  // LinkedIn Pages connection (the app's own LinkedIn app, read only).
+  const liRedirect = `${config.publicUrl}/connect/linkedin/callback`;
+  if (route === "connect/linkedin" && method === "GET") {
+    if (!linkedinReady) return redirect(res, "/");
+    const state = connectState();
+    return redirect(res, linkedinAuthUrl(config.linkedin!, liRedirect, state), { "set-cookie": cookie(config, STATE_COOKIE, `linkedin.${state}`, 600) });
+  }
+  if (route === "connect/linkedin/callback" && method === "GET") {
+    if (!linkedinReady || !stateOk("linkedin") || !sameWorkspace()) return home({ error: "The LinkedIn connection expired or came from somewhere else. Try again." }, 400);
+    if (query.get("error")) return home({ error: "LinkedIn wasn't connected: the sign-in was cancelled or not allowed." }, 400);
+    try {
+      const got = await linkedinConnect(config.linkedin!, liRedirect, query.get("code") ?? "", deps.fetch);
+      const before = (await store.connections(account.id)).linkedin;
+      const pick = got.pages.find((p) => p.id === before?.pageId) ?? got.pages[0];
+      await store.setConnection(account.id, "linkedin", { ...got, pageId: pick.id, connectedAt: new Date().toISOString() });
+      await forgetLinkedIn(store, account.id, got.pages.map((p) => p.id));
+      await store.log(account.id, { who, tool: null, resource: "settings", target: "connection linkedin", outcome: "applied", params: { pages: got.pages.map((p) => p.name) } });
+      return redirect(res, done("linkedin"), { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+    } catch (e) {
+      console.error("LinkedIn connect failed:", e);
+      return home({ error: `LinkedIn wasn't connected: ${(e as Error).message}` }, 400);
+    }
+  }
+  if (route === "connections/linkedin/settings" && method === "POST") {
+    const li = (await store.connections(account.id)).linkedin;
+    if (!li) return home({ error: "Connect LinkedIn first." }, 400);
+    const pick = li.pages.find((p) => p.id === val("page", 40));
+    if (!pick) return home({ error: "Pick one of the LinkedIn Pages listed." }, 400);
+    return saved("linkedin", { ...li, pageId: pick.id }, "lisaved");
+  }
+
   // Upload buttons for images (src/media/uploadScript.ts): a signed upload link for this workspace, or for the site (owners only).
   if (route === "uploads/image" && method === "POST") {
     const reply = (status: number, body: unknown) => void res.writeHead(status, { ...SECURITY_HEADERS, "content-type": "application/json" }).end(JSON.stringify(body));
@@ -803,11 +843,14 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // Link-in-bio editor and stats (src/linkbio).
   if (await handleBioEditor({ req, route, method, query, form: f, account, store, bio, base, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;
 
-  // Automation > Instagram (src/dashboard/automation.ts).
+  // Automation > Instagram and Automation > Facebook (src/dashboard/automation.ts).
   if (route === "automation" || route.startsWith("automation/")) {
     const cspWithInstagramImages = SECURITY_HEADERS["content-security-policy"].replace("img-src 'self' data:", "img-src 'self' data: https://*.cdninstagram.com https://*.fbcdn.net");
     if (await handleAutomation({ res, route, method, query, f, all, account, store, config, fetch: deps.fetch, html, redirect, cspWithInstagramImages })) return;
   }
+
+  // Insights > LinkedIn (src/linkedin/routes.ts).
+  if (await handleLinkedIn({ route, method, query, account, store, config, fetch: deps.fetch, res, html: (status, body) => html(res, status, body) })) return;
 
   // Insights > Competitors (src/competitors/routes.ts).
   if (await handleCompetitorRoutes(route, method, f, query, { account, store, config, html: (status, body) => html(res, status, body), redirect: (to) => redirect(res, to) })) return;

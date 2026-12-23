@@ -12,7 +12,7 @@ import { brand, esc, STYLE } from "./pages.js";
  * as its registered business; have the text checked before relying on it.
  */
 
-export const LEGAL_UPDATED = "20 December 2026";
+export const LEGAL_UPDATED = "23 December 2026";
 export const DEFAULT_CONTACT_EMAIL = "info@shipsar.com";
 
 export interface LegalOpts {
@@ -89,7 +89,9 @@ export function privacyPage(o: LegalOpts): string {
 <ul>
 <li><b>Your account:</b> your email address, whether it is confirmed, and a scrypt hash of your password (never the password itself), or your Google sign-in instead of a password.</li>
 <li><b>Your settings:</b> your website address, the on/off switch, your chosen Search Console properties, GA4 property id, DataForSEO market and Instagram account.</li>
-<li><b>Connections:</b> the keys and sign-ins you give us for each service (a Google refresh token, a Meta access token, a Bing API key, a Clarity token, DataForSEO API login and password, a Google API key). They are encrypted with AES-256-GCM and never shown again.</li>
+<li><b>Instagram and Facebook automation, if you turn it on:</b> your rules, and for the people they answer: their id, name or username, an email or phone number they give, tags, which steps were sent (with the start of the comment that matched) and whether a link was opened. A comment waiting to be answered is kept until it is.</li>
+<li><b>Connections:</b> the keys and sign-ins you give us for each service (a Google refresh token, a Meta access token, a LinkedIn sign-in, a Bing API key, a Clarity token, DataForSEO API login and password, a Google API key). They are encrypted with AES-256-GCM and never shown again.</li>
+<li><b>LinkedIn Page data, if you connect LinkedIn:</b> your Pages' details, daily totals for the last 12 months, latest posts and follower totals by group, replaced each time we read them again. We don't collect who follows, reacts or comments. Removing the LinkedIn connection deletes it.</li>
 <li><b>Access tokens:</b> connector tokens and OAuth tokens for Claude are stored only as SHA-256 hashes.</li>
 <li><b>Activity log:</b> your last 1,000 tool calls: when, which token or app, which tool, its arguments (for example a keyword, a URL, or a reply you approved), the target and whether it was allowed, a dry run, applied or failed. We never log keys or the data a service sends back.</li>
 <li><b>Short-lived records</b> in Redis that expire on their own: rate-limit counters (minutes to an hour), and one-time links to confirm your email (24 hours) or reset your password (1 hour).</li>
@@ -98,14 +100,15 @@ export function privacyPage(o: LegalOpts): string {
 </ul>
 
 <h2>Data from your connected services</h2>
-<p>When you or your AI client calls a tool, we fetch the answer from the service you connected (for example your Search Console clicks, your GA4 report, your Instagram comments or Direct messages, or your Meta ad results) and pass it straight back to that client. We don't keep these answers, sell them, use them for advertising, or use them to train models. Your AI client (for example Claude, under your own account with its provider) receives what the tools return, under that provider's terms.</p>
+<p>When you or your AI client calls a tool, we fetch the answer from the service you connected (for example your Search Console clicks, your GA4 report, your Instagram comments or Direct messages, or your Meta ad results) and pass it straight back to that client. Apart from the saved copies listed above, we don't keep these answers, sell them, use them for advertising, or use them to train models. Your AI client (for example Claude, under your own account with its provider) receives what the tools return, under that provider's terms.</p>
 <p>Tools that change something (publishing to Instagram or a Facebook Page, editing or deleting Page posts, replying to or hiding comments, sending a Direct message, submitting URLs to search engines, creating or turning on Meta ads) run only when the request says so, and default to a dry run that changes nothing.</p>
 <p><b>Google:</b> SocioWeft's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. We ask only for read-only access to Search Console and Analytics, and refuse broader access.</p>
 <p><b>Meta (Instagram and Facebook):</b> we use the permissions you grant when you connect (your Instagram professional account's profile, media, insights, comments, messages and publishing, the Facebook Pages you pick with their posts, comments and insights, and your ad accounts) only to run the tools you call, and we follow the Meta Platform Terms.</p>
+<p><b>LinkedIn:</b> we only read the Pages you administer, to show you their report and answer the tools you call. We never post to LinkedIn.</p>
 
 <h2>Who else handles data</h2>
 <ul>
-<li>The services you connect: Google, Microsoft (Bing Webmaster Tools, Clarity), DataForSEO, and Meta (Instagram, Facebook, Meta Ads). Paid DataForSEO calls are billed to your own DataForSEO account.</li>
+<li>The services you connect: Google, Microsoft (Bing Webmaster Tools, Clarity), DataForSEO, Meta (Instagram, Facebook, Meta Ads) and LinkedIn. Paid DataForSEO calls are billed to your own DataForSEO account.</li>
 <li>Our hosting: Vercel (the app), our own PostgreSQL database server (accounts, encrypted connections, log), Upstash (Redis) and our email provider (sign-up, reset and contact emails).</li>
 <li>Anthropic (the Claude API), only when you use the post scheduler's caption helper: we send it what you wrote about the post, the caption in the form and the captions of your best recent Instagram posts, to draft captions. Nothing else goes to it.</li>
 <li>Nobody else. We don't sell or rent personal data. We may disclose data if the law requires it.</li>
@@ -215,7 +218,7 @@ export function dataDeletionPage(o: LegalOpts): string {
 <p>Send a deletion request from the email address on your account to ${mail(o)} or through the <a href="/contact">contact form</a>. We'll confirm and delete the account within 30 days.</p>
 
 <h2>What isn't stored</h2>
-<p>We don't keep your Instagram posts, comments, messages, insights, ad results, or Google and Bing data: the tools fetch them when called and pass them straight to your AI client. See the <a href="/privacy">privacy policy</a>.</p>`,
+<p>Apart from what automation records if you turn it on, we don't keep your Instagram or Facebook posts, comments, messages, insights, ad results, or Google and Bing data: the tools fetch them when called and pass them straight to your AI client. See the <a href="/privacy">privacy policy</a>.</p>`,
   );
 }
 

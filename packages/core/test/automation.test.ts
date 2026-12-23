@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -18,6 +18,7 @@ const SECRET = "s".repeat(40);
 const APP_SECRET = "meta-app-secret";
 const IG = "1784";
 const PAGE = "page1";
+const FB = "5550001";
 
 const newDb = () => {
   const { Pool } = newPgMem().adapters.createPg();
@@ -31,7 +32,7 @@ interface Call {
 }
 
 /** A fake Graph API that records each call; `opts` steers its answers. */
-function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; refuseQuickReplies?: boolean; mediaTime?: string; rateLimit?: boolean } = {}) {
+function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; refuseQuickReplies?: boolean; mediaTime?: string; rateLimit?: boolean; pageWebhook?: string } = {}) {
   const calls: Call[] = [];
   const fetchImpl = async (url: string, init?: RequestInit) => {
     const u = new URL(url);
@@ -51,6 +52,11 @@ function fakeGraph(opts: { follows?: boolean; refuseTemplates?: boolean; refuseQ
       const r = JSON.parse(params.recipient);
       return json({ recipient_id: r.id ?? "igsid-from-reply", message_id: `m-${calls.length}` });
     }
+    if (path === `/${FB}/subscribed_apps`) return json(method === "GET" ? { data: [{ id: "mapp", subscribed_fields: ["feed", "mention"] }, { id: "other", subscribed_fields: ["leadgen"] }] } : { success: true });
+    if (path === "/mapp/subscriptions") return json(method === "GET" ? { data: opts.pageWebhook ? [{ object: "page", active: true, callback_url: opts.pageWebhook, fields: [{ name: "leadgen" }] }] : [] } : { success: true });
+    if (path === `/${FB}/messages`) return json({ recipient_id: JSON.parse(params.recipient).id ?? "psid1", message_id: `m-${calls.length}` });
+    if (path === `/${FB}/published_posts`) return json({ data: [{ id: `${FB}_9`, message: "Page launch", created_time: "2026-12-01T00:00:00+0000", full_picture: "https://scontent.fbcdn.net/a.jpg" }] });
+    if (path.endsWith("/comments") && method === "POST") return json({ id: "reply-2" });
     if (path.endsWith("/replies")) return json({ id: "reply-1" });
     if (path === `/${IG}/media`) return json({ data: [{ id: "17900000000000001", caption: "Ebook launch", media_type: "IMAGE", media_url: "https://scontent.cdninstagram.com/a.jpg", timestamp: "2026-12-01T00:00:00+0000" }] });
     if (params.fields === "timestamp") return json({ timestamp: opts.mediaTime ?? "2026-12-20T10:00:00+0000" });
@@ -134,6 +140,30 @@ describe("webhook", () => {
     expect(events[4]).toMatchObject({ storyMention: true });
     expect(events[5]).toMatchObject({ echo: true });
     expect(parseWebhook({ object: "page", entry: [] })).toEqual([]);
+  });
+
+  it("reads a Facebook Page's new comments, messages and button taps, and nothing else in its feed", () => {
+    const from = { id: "u1", name: "Fan Person" };
+    const events = parseWebhook({
+      object: "page",
+      entry: [
+        {
+          id: FB,
+          changes: [
+            { field: "feed", value: { item: "comment", verb: "add", comment_id: "9_1", post_id: `${FB}_9`, from, message: "guide" } },
+            { field: "feed", value: { item: "comment", verb: "remove", comment_id: "9_1", post_id: `${FB}_9`, from } },
+            { field: "feed", value: { item: "reaction", verb: "add", post_id: `${FB}_9`, from } },
+          ],
+          messaging: [
+            { sender: { id: "psid1" }, message: { mid: "a", text: "guide" } },
+            { sender: { id: FB }, message: { mid: "b", text: "ours", is_echo: true } },
+            { sender: { id: "psid1" }, postback: { mid: "c", payload: "sw:rule_abcdefgh:open" } },
+          ],
+        },
+      ],
+    });
+    expect(events.map((e) => e.kind)).toEqual(["comment", "message", "message", "postback"]);
+    expect(events[0]).toMatchObject({ igUserId: FB, commentId: "9_1", mediaId: `${FB}_9`, text: "guide", fromUsername: "Fan Person" });
   });
 
   it("answers Meta's verification only with the verify token, and takes only signed deliveries", async () => {
@@ -311,6 +341,33 @@ describe("engine", () => {
     expect(graph.calls.length).toBe(count);
   });
 
+  it("runs a Facebook Page's flow with the Page's token, and stops once the Page is no longer connected", async () => {
+    const connect = (pages: { id: string; name: string; token: string }[]) => store.setConnection(accountId, "facebook", { pages, pageId: FB, connectedAt: "" });
+    await connect([{ id: FB, name: "Acme Page", token: "fb-tok" }]);
+    await auto.setRoute(accountId, { igUserId: FB, username: "Acme Page", pageId: FB, pageToken: "old-tok", subscribed: true });
+    const config = { ...defaultConfig("comment"), publicReplies: ["Sent, {username}"], followGate: { enabled: true, text: "Follow", button: "Done" }, link: { text: "Here {username}", buttons: [{ title: "Get it", url: "https://acme.io/ebook" }] } };
+    const r = await auto.createRule(accountId, FB, { name: "fb", trigger: "comment", config });
+    await auto.setRuleEnabled(accountId, r.id, true);
+    const said = (id: string): IgEvent => ({ kind: "comment", igUserId: FB, live: false, commentId: id, mediaId: `${FB}_9`, text: "link", fromId: "commenter", fromUsername: "Fan", time: 0 });
+    await engine.handle([said("9_1")]);
+    expect(graph.calls.find((c) => c.path === "/9_1/comments")!.params.message).toBe("Sent, Fan");
+    const out = () => graph.calls.filter((c) => c.path === `/${FB}/messages`).map((c) => JSON.parse(c.params.message));
+    expect(out()[0].attachment.payload.text).toContain("Hey Fan!");
+    // They tap: no follow check on Facebook, the link goes at once under their Messenger id.
+    await engine.handle([{ kind: "postback", igUserId: FB, igsid: "psid1", mid: "t1", payload: payloadFor(r.id, "open"), time: 0 }]);
+    expect(out()).toHaveLength(2);
+    expect(out()[1].attachment.payload.text).toBe("Here Fan");
+    const token = /\/r\/([\w-]+)$/.exec(out()[1].attachment.payload.buttons[0].url)![1];
+    expect(await auto.click(token)).toContain("utm_source=facebook");
+    // The Instagram account's rules and contacts stay apart.
+    expect(await auto.contacts(accountId, IG)).toEqual([]);
+
+    const before = graph.calls.length;
+    await connect([]);
+    await engine.handle([said("9_2")]);
+    expect(graph.calls.length).toBe(before);
+  });
+
   it("queues comments past the hourly limit and sends them later", async () => {
     engine = engineWith(1);
     await rule("comment", { publicReplies: [] });
@@ -372,7 +429,7 @@ describe("dashboard: sidebar and automation pages", () => {
           form[k] = had === undefined ? v : Array.isArray(had) ? [...had, v] : [had, v];
         }
       }
-      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: null, meta: { appId: "mapp", appSecret: APP_SECRET, configId: "mcfg" }, secureCookies: false };
+      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: null, meta: { appId: "mapp", appSecret: APP_SECRET, configId: "mcfg" }, metaPages: { appId: "mapp", appSecret: APP_SECRET, configId: "fbcfg" }, secureCookies: false };
       await handleDashboard(req, res, form, { store, config, mailer: null, fetch: graph.fetchImpl });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -428,7 +485,7 @@ describe("dashboard: sidebar and automation pages", () => {
     const { a, cookie } = await signedIn();
     expect(await (await get("/automation/instagram", cookie)).text()).toContain("Turn on automation");
     expect((await post("/automation/instagram/setup", {}, cookie)).headers.get("location")).toBe("/automation/instagram?n=on");
-    expect(graph.calls.find((c) => c.path === `/${PAGE}/subscribed_apps`)?.params.subscribed_fields).toBe("feed");
+    expect(graph.calls.find((c) => c.method === "POST" && c.path === `/${PAGE}/subscribed_apps`)?.params.subscribed_fields).toBe("feed");
     const auto = automationStore(store);
     const route = (await auto.route(IG))!;
     expect(route).toMatchObject({ accountId: a.id, pageId: PAGE, pageToken: "page-tok", enabled: true });
@@ -483,6 +540,51 @@ describe("dashboard: sidebar and automation pages", () => {
     expect(await auto.rules(a.id, IG)).toEqual([]);
     expect((await post("/automation/instagram/disconnect", {}, cookie)).headers.get("location")).toBe("/automation/instagram?n=off");
     expect(await auto.route(IG)).toBeNull();
+  });
+
+  it("has a Facebook page: turns the Page's webhooks on, builds a rule for it, and offers only what Facebook has", async () => {
+    vi.stubEnv("META_WEBHOOK_VERIFY_TOKEN", "verify-me");
+    try {
+      const { a, cookie } = await signedIn();
+      const empty = await (await get("/automation/facebook", cookie)).text();
+      expect(empty).toContain("Connect your Facebook Page first");
+      expect(empty).toMatch(/href="\/automation\/facebook" class="sub" aria-current="page"/);
+      const page = { pages: [{ id: FB, name: "Acme Page", token: "fb-tok" }], pageId: FB, connectedAt: "" };
+      await store.setConnection(a.id, "facebook", page);
+
+      // The app's Page webhooks belong to another site: left alone, and nothing is turned on.
+      graph.opts.pageWebhook = "https://admin.example.com/hook";
+      const refused = await post("/automation/facebook/setup", {}, cookie);
+      expect(refused.status).toBe(502);
+      expect(await refused.text()).toContain("admin.example.com");
+      expect(graph.calls.some((c) => c.method === "POST")).toBe(false);
+
+      graph.opts.pageWebhook = `${origin}/api/meta-webhook`;
+      expect((await post("/automation/facebook/setup", {}, cookie)).headers.get("location")).toBe("/automation/facebook?n=on");
+      const posted = (path: string) => graph.calls.find((c) => c.method === "POST" && c.path === path)!.params;
+      expect(posted("/mapp/subscriptions")).toMatchObject({ object: "page", callback_url: `${origin}/api/meta-webhook`, verify_token: "verify-me", fields: "leadgen,feed,messages,messaging_postbacks" });
+      expect(posted(`/${FB}/subscribed_apps`).subscribed_fields).toBe("feed,mention,messages,messaging_postbacks");
+
+      const overview = await (await get("/automation/facebook", cookie)).text();
+      expect(overview).toContain("Keyword in a Messenger message");
+      expect(overview).not.toContain("story");
+      const builder = await (await get("/automation/facebook/new?trigger=comment", cookie)).text();
+      expect(builder).toContain("Page launch");
+      expect(builder).not.toContain("Ask them to follow");
+      expect((await post("/automation/facebook/new", { ...ruleForm, trigger: "story_reply" }, cookie)).status).toBe(400);
+      expect((await post("/automation/facebook/new", { ...ruleForm, media: `${FB}_9` }, cookie)).headers.get("location")).toBe("/automation/facebook?n=live");
+      const auto = automationStore(store);
+      const [r] = await auto.rules(a.id, FB);
+      expect(r).toMatchObject({ enabled: true, config: { posts: { mediaIds: [`${FB}_9`] } } });
+      expect(await auto.rules(a.id, IG)).toEqual([]);
+      expect((await get(`/automation/instagram/rules/${r.id}`, cookie)).status).toBe(404);
+
+      const other = await signedIn("bob@other.io");
+      await store.setConnection(other.a.id, "facebook", page);
+      expect((await post("/automation/facebook/setup", {}, other.cookie)).status).toBe(409);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("deletes automation data with the account", async () => {

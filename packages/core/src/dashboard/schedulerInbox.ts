@@ -86,6 +86,30 @@ const automationFor = (store: ExternalStore) => {
   return a;
 };
 
+/**
+ * What the inbox keeps in memory between clicks, per account and sign-in: the
+ * Page's access and the conversation list, which Meta takes seconds to give.
+ * Opening the inbox or pressing Refresh reads the list again. Never stored.
+ */
+const PAGE_KEEP_MS = 10 * 60_000;
+const LIST_KEEP_MS = 5 * 60_000;
+const KEEP_MAX = 200;
+interface InboxMemory {
+  page?: { at: number; access: PageAccess };
+  list?: { at: number; after: string; got: Awaited<ReturnType<typeof listConversations>> };
+}
+const memories = new WeakMap<ExternalStore, Map<string, InboxMemory>>();
+function memoryFor(store: ExternalStore, key: string): InboxMemory {
+  let all = memories.get(store);
+  if (!all) memories.set(store, (all = new Map()));
+  const m = all.get(key) ?? {};
+  // Last used goes to the end, so the first one is the one to drop.
+  all.delete(key);
+  all.set(key, m);
+  if (all.size > KEEP_MAX) all.delete(all.keys().next().value!);
+  return m;
+}
+
 const CONV_ID = /^[A-Za-z0-9_:=-]{1,300}$/;
 /** The read mark for the Comments tab as a whole. */
 const COMMENTS_READ = "comments";
@@ -269,8 +293,20 @@ async function inbox(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, auto
   const { route, method, query, form: f, account, store } = ctx;
   const me = { igUserId: ig.igUserId, username: ig.username };
   const base = "/automation/instagram/inbox";
-  let pageCache: PageAccess | null = null;
-  const page = async () => (pageCache ??= await pageFor(user, ig.igUserId));
+  // Reconnecting changes connectedAt, which starts afresh.
+  const memory = memoryFor(store, `${account.id}:${ig.igUserId}:${ig.connectedAt}`);
+  const page = async (): Promise<PageAccess> => {
+    if (!memory.page || now() - memory.page.at > PAGE_KEEP_MS) memory.page = { at: now(), access: await pageFor(user, ig.igUserId) };
+    return memory.page.access;
+  };
+  /** The conversation list: the kept one while moving between messages, else read again. */
+  const conversations = async (p: PageAccess, after: string, keep: boolean) => {
+    const kept = memory.list;
+    if (keep && kept && kept.after === after && now() - kept.at < LIST_KEEP_MS) return kept.got;
+    const got = await listConversations(p, me, after || undefined);
+    memory.list = { at: now(), after, got };
+    return got;
+  };
 
   /** The text to send: what was typed, else the saved reply picked, with {username} filled in. */
   const textFor = async (username: string): Promise<string | { error: string }> => {
@@ -291,23 +327,35 @@ async function inbox(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, auto
     try {
       if (tab === "messages") {
         const p = await page();
-        const after = query.get("after");
-        const got = await listConversations(p, me, after && CONV_ID.test(after) ? after : undefined);
+        const afterParam = query.get("after") ?? "";
+        const after = CONV_ID.test(afterParam) ? afterParam : "";
+        const openId = query.get("c");
+        const opening = openId && CONV_ID.test(openId) ? openId : null;
+        const [got, open] = await Promise.all([
+          conversations(p, after, Boolean(opening || query.get("n") || query.has("status") || query.has("tag"))),
+          opening ? getConversation(p, me, opening) : null,
+        ]);
+        if (opening && open) {
+          v.open = open;
+          // The opened conversation is fresher than a kept list.
+          const i = got.conversations.findIndex((c) => c.id === opening);
+          if (i >= 0) got.conversations[i] = open.conversation;
+          // Mark it read as of its latest message.
+          await automation.markRead(account.id, opening, new Date(Math.max(now(), Date.parse(open.conversation.updatedAt))).toISOString());
+        }
         v.conversations = got.conversations;
         v.nextCursor = got.next;
-        const openId = query.get("c");
-        if (openId && CONV_ID.test(openId)) {
-          v.open = await getConversation(p, me, openId);
-          // Mark it read as of its latest message.
-          await automation.markRead(account.id, openId, new Date(Math.max(now(), Date.parse(v.open.conversation.updatedAt))).toISOString());
-        }
-        const reads = await automation.reads(account.id, got.conversations.map((c) => c.id));
+        const keys = [...got.conversations.map((c) => c.person.username.toLowerCase()), ...(v.open ? [v.open.conversation.person.username.toLowerCase()] : [])];
+        const [reads, contacts, allTags] = await Promise.all([
+          automation.reads(account.id, got.conversations.map((c) => c.id)),
+          automation.contacts(account.id, keys),
+          automation.allTags(account.id),
+        ]);
         v.unread = new Set(
           got.conversations.filter((c) => c.last && !c.last.mine && (!reads.has(c.id) || Date.parse(reads.get(c.id)!) < Date.parse(c.last.at))).map((c) => c.id),
         );
-        const keys = [...got.conversations.map((c) => c.person.username.toLowerCase()), ...(v.open ? [v.open.conversation.person.username.toLowerCase()] : [])];
-        v.contacts = await automation.contacts(account.id, keys);
-        v.allTags = await automation.allTags(account.id);
+        v.contacts = contacts;
+        v.allTags = allTags;
         const st = query.get("status");
         v.filter = { status: st && (LEAD_STATUSES as readonly string[]).includes(st) ? st : undefined, tag: query.get("tag")?.slice(0, 30) || undefined };
       } else if (tab === "comments") {
@@ -323,6 +371,8 @@ async function inbox(ctx: SchedulerInboxContext, ig: Ig, user: GraphClient, auto
       }
     } catch (e) {
       console.error("Inbox read failed:", e);
+      // Whatever was kept may be what failed (a Page token that stopped working).
+      memory.page = memory.list = undefined;
       v.problem = `Instagram didn't answer: ${(e as Error).message}`;
     }
     ctx.render(status, inboxPage(v));

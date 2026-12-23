@@ -98,8 +98,8 @@ export function matchesText(match: RuleConfig["match"], text: string): boolean {
   return match.keywords.some((k) => hasKeyword(text, k));
 }
 
-/** Fills {username} in a message. */
-export const fill = (text: string, username: string | null | undefined) => text.replace(/\{username\}/g, username ? `@${username}` : "there");
+/** Fills {username} in a message: an Instagram @handle, or with `at` empty a Facebook name. */
+export const fill = (text: string, username: string | null | undefined, at = "@") => text.replace(/\{username\}/g, () => (username ? `${at}${username}` : "there"));
 
 // ---------- Reading the builder's form ----------
 
@@ -145,7 +145,7 @@ export function ruleFromForm(get: FormGet, all: FormAll): { name: string; trigge
   const btn = (k: string, what: string) => {
     const v = get(k).trim();
     if (!v) return { error: `Write the ${what} button's label.` };
-    return v.length > LIMITS.button ? { error: `The ${what} button's label can be at most ${LIMITS.button} characters (Instagram's limit).` } : v;
+    return v.length > LIMITS.button ? { error: `The ${what} button's label can be at most ${LIMITS.button} characters (Meta's limit).` } : v;
   };
   const isErr = (v: unknown): v is { error: string } => typeof v === "object" && v !== null && "error" in v;
 
@@ -155,7 +155,7 @@ export function ruleFromForm(get: FormGet, all: FormAll): { name: string; trigge
     c.posts.mode = mode === "specific" || mode === "next" ? mode : "all";
     c.posts.mediaIds = all("media")
       .map((m) => m.trim())
-      .filter((m) => /^\d{1,30}$/.test(m))
+      .filter((m) => /^\d{1,30}(_\d{1,30})?$/.test(m))
       .slice(0, 50);
     if (c.posts.mode === "specific" && !c.posts.mediaIds.length) return { error: "Tick at least one post, or pick \"Any post or reel\"." };
     if (c.posts.mode !== "specific") c.posts.mediaIds = [];
@@ -201,7 +201,7 @@ export function ruleFromForm(get: FormGet, all: FormAll): { name: string; trigge
     const rawUrl = get(`btn${i}_url`).trim();
     if (!title && !rawUrl) continue;
     if (!title) return { error: `Give link button ${i} a label.` };
-    if (title.length > LIMITS.button) return { error: `Link button ${i}'s label can be at most ${LIMITS.button} characters (Instagram's limit).` };
+    if (title.length > LIMITS.button) return { error: `Link button ${i}'s label can be at most ${LIMITS.button} characters (Meta's limit).` };
     const url = cleanLinkUrl(rawUrl);
     if (!url) return { error: `Link button ${i} needs a full public address, like https://www.example.com/offer.` };
     buttons.push({ title, url });

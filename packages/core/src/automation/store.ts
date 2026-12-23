@@ -18,6 +18,9 @@ export interface Route {
   subscribedAt: string | null;
 }
 
+/** A Facebook Page's own route is keyed by the Page id (an Instagram route by the Instagram account's). */
+export const isFacebook = (r: { igUserId: string; pageId: string }) => r.igUserId === r.pageId;
+
 export interface Contact {
   igUserId: string;
   igsid: string;
