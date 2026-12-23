@@ -58,6 +58,7 @@ export const MAX_POST = 1500;
 
 const NOTICES: Record<string, string> = {
   connected: "Business Profile connected. Pick the location to manage.",
+  "connected-no-list": "Business Profile connected, but Google didn't give its locations yet. The reason is below.",
   location: "Location saved.",
   refreshed: "Location list refreshed.",
   removed: "Business Profile disconnected.",
@@ -108,7 +109,9 @@ function businessPage(account: Account, d: PageData, notice?: string | null, err
       `<select name="location">${g.locations.length ? g.locations.map((l) => `<option value="${esc(l.name)}"${l.name === g.location ? " selected" : ""}>${esc(l.title)}${l.address ? ` (${esc(l.address)})` : ""}</option>`).join("") : `<option value="">No locations found</option>`}</select>`,
     )}<button class="btn" type="submit">Use this location</button></div></form>
       <div class="row" style="display:flex;gap:8px;flex-wrap:wrap"><form method="post" action="/business/refresh"><button class="btn" type="submit">Refresh list</button></form><form method="post" action="/business/disconnect"><button class="btn danger" type="submit">Disconnect</button></form></div>`;
-    const top = `<section class="panel" id="location"><header><h2>Location</h2><p>Connected ${esc(when(g.connectedAt))}. ${loc ? `Managing ${esc(loc.title)}.` : "Pick a location to manage."}</p></header><div class="body">${picker}${d.problem ? alert("error", d.problem) : ""}</div></section>`;
+    // Not twice when the request itself just failed with it.
+    const problem = d.problem ?? (g.locationsProblem !== error ? g.locationsProblem : undefined);
+    const top = `<section class="panel" id="location"><header><h2>Location</h2><p>Connected ${esc(when(g.connectedAt))}. ${loc ? `Managing ${esc(loc.title)}.` : "Pick a location to manage."}</p></header><div class="body">${picker}${problem ? alert("error", problem) : ""}</div></section>`;
     if (!loc) body = top;
     else {
       const perf = d.perf?.length
@@ -208,10 +211,15 @@ export async function handleBusiness(d: GbpRouteDeps): Promise<boolean> {
     try {
       const refreshToken = await gbpConnect(config, d.query.get("code") ?? "", d.fetch);
       const c = gbpClientFor({ refreshToken }, config, d.fetch)!;
-      const locations = await listLocations(c).catch(() => []);
-      await store.setConnection(account.id, "gbp", { refreshToken, connectedAt: new Date().toISOString(), locations, ...(locations.length === 1 ? { location: locations[0].name } : {}) });
-      await log("connection gbp", { locations: locations.length });
-      d.redirect("/business?n=connected", { "set-cookie": d.cookie(d.stateCookie, "", 0) });
+      // The sign-in is good even when Google won't list locations (an unapproved project), so keep it, with the reason.
+      let locationsProblem: string | undefined;
+      const locations = await listLocations(c).catch((e) => {
+        locationsProblem = `Google didn't list the locations: ${msg(e)}`;
+        return [];
+      });
+      await store.setConnection(account.id, "gbp", { refreshToken, connectedAt: new Date().toISOString(), locations, locationsProblem, ...(locations.length === 1 ? { location: locations[0].name } : {}) });
+      await log("connection gbp", { locations: locations.length, ...(locationsProblem ? { problem: locationsProblem } : {}) });
+      d.redirect(`/business?n=${locationsProblem ? "connected-no-list" : "connected"}`, { "set-cookie": d.cookie(d.stateCookie, "", 0) });
       return true;
     } catch (e) {
       console.error("Business Profile connect failed:", e);
@@ -231,9 +239,11 @@ export async function handleBusiness(d: GbpRouteDeps): Promise<boolean> {
   if (route === "business/refresh") {
     try {
       const locations = await listLocations(client);
-      await store.setConnection(account.id, "gbp", { ...gbp, locations, location: locations.some((l) => l.name === gbp.location) ? gbp.location : undefined });
+      await store.setConnection(account.id, "gbp", { ...gbp, locations, locationsProblem: undefined, location: locations.some((l) => l.name === gbp.location) ? gbp.location : undefined });
     } catch (e) {
-      return show(502, `Google didn't answer: ${msg(e)}`);
+      const locationsProblem = `Google didn't list the locations: ${msg(e)}`;
+      await store.setConnection(account.id, "gbp", { ...gbp, locationsProblem });
+      return show(502, locationsProblem);
     }
     d.redirect("/business?n=refreshed");
     return true;

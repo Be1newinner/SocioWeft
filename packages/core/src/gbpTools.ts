@@ -15,6 +15,8 @@ export interface GbpDeps {
   location?: string;
   locationTitle?: string;
   locations?: { name: string; title: string; address?: string }[];
+  /** Why Google wouldn't list the locations the last time it was asked. */
+  locationsProblem?: string;
   problem?: string;
 }
 
@@ -50,7 +52,7 @@ export function registerGbpTools(server: McpServer, gate: ExternalGate, g: GbpDe
     },
     guard(async () => {
       if (g.problem || !g.client) throw new Error(g.problem ?? "Business Profile isn't connected for this account.");
-      return { in_use: g.location ? { name: g.location, title: g.locationTitle ?? null } : null, locations: g.locations ?? [] };
+      return { in_use: g.location ? { name: g.location, title: g.locationTitle ?? null } : null, locations: g.locations ?? [], ...(g.locationsProblem ? { problem: g.locationsProblem } : {}) };
     }),
   );
 

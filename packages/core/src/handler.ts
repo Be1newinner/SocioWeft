@@ -114,6 +114,7 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body?
     gbp: {
       client: gbpClientFor(connections.gbp, d.config) ?? undefined,
       location: connections.gbp?.location,
+      locationsProblem: connections.gbp?.locationsProblem,
       locationTitle: connections.gbp?.locations.find((l) => l.name === connections.gbp?.location)?.title,
       locations: connections.gbp?.locations,
       problem: connections.gbp && !d.config.google ? "Business Profile needs the app's Google sign-in (GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET) on this server." : undefined,

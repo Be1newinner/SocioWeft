@@ -537,4 +537,17 @@ describe("Business Profile", () => {
     const log = await store.recent(a.id, 10);
     expect(log.some((e) => e.resource === "business-profile" && e.outcome === "dry_run")).toBe(true);
   });
+
+  it("tells Claude why there are no locations", async () => {
+    const store = newStore();
+    const a = (await store.createAccount("a@x.com", { verified: true }))!;
+    const c = new GbpClient({ identity: "x", accessToken: async () => "tok" }, async () => new Response("{}"));
+    const server = buildServer({ gate: new StoreGate(store, a.id, "Claude"), gbp: { client: c, locations: [], locationsProblem: "Quota exceeded" } });
+    const [x, y] = InMemoryTransport.createLinkedPair();
+    await server.connect(x);
+    const client = new Client({ name: "t", version: "1" });
+    await client.connect(y);
+    const r = (await client.callTool({ name: "gbp_locations", arguments: {} })) as { content: { text: string }[] };
+    expect(JSON.parse(r.content[0].text)).toEqual({ in_use: null, locations: [], problem: "Quota exceeded" });
+  });
 });

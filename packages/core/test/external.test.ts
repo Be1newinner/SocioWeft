@@ -11,6 +11,7 @@ import { MemoryRedis } from "../src/external/redis.js";
 import { ExternalStore, Sealer, TOKEN_PREFIX, type Db } from "../src/external/store.js";
 import { newDb as newPgMem } from "pg-mem";
 import { currentTool, GateRefused, StoreGate } from "../src/gate.js";
+import { GBP_SCOPE } from "../src/gbp/api.js";
 import { GOOGLE_SCOPES } from "../src/google/auth.js";
 import { presentedToken } from "../src/handler.js";
 
@@ -240,6 +241,8 @@ describe("web app", () => {
   let store: ExternalStore;
   let mail: { to: string; subject: string; text: string; replyTo?: string }[];
   const mailer: Mailer = { send: async (to, subject, text, opts) => void mail.push({ to, subject, text, ...(opts?.replyTo ? { replyTo: opts.replyTo } : {}) }) };
+  /** Whether Google has approved the project for the Business Profile APIs. */
+  let gbpApproved = false;
   const googleFetch = async (url: string, init?: RequestInit) => {
     // Meta: code -> short token -> long-lived token -> the Pages with their Instagram accounts.
     if (url.startsWith("https://graph.facebook.com/")) {
@@ -249,7 +252,13 @@ describe("web app", () => {
       if (u.pathname.endsWith("/me/accounts"))
         return new Response(JSON.stringify({ data: [{ id: "501", access_token: "page-tok-1", name: "Acme Page", instagram_business_account: { id: "1784", username: "acme" } }, { name: "No IG" }, { id: "502", access_token: "page-tok-2", name: "Acme Shop", instagram_business_account: { id: "1785", username: "acme.shop" } }] }));
     }
+    if (url.startsWith("https://mybusiness")) {
+      if (!gbpApproved) return new Response(JSON.stringify({ error: { message: "Quota exceeded" } }), { status: 429 });
+      return new Response(JSON.stringify(url.includes("/locations") ? { locations: [{ name: "locations/2", title: "Acme Store" }] } : { accounts: [{ name: "accounts/1" }] }));
+    }
     const body = new URLSearchParams(String(init?.body));
+    if (body.get("grant_type") === "refresh_token") return new Response(JSON.stringify({ access_token: "at", expires_in: 3600, scope: GBP_SCOPE }));
+    if (body.get("redirect_uri")!.endsWith("/connect/gbp/callback")) return new Response(JSON.stringify({ refresh_token: "rt-gbp", scope: GBP_SCOPE }));
     if (body.get("redirect_uri")!.endsWith("/connect/google/callback")) return new Response(JSON.stringify({ refresh_token: "rt-1", scope: GOOGLE_SCOPES.join(" ") }));
     const claims = { iss: "accounts.google.com", aud: "cid", exp: 2e9, email: body.get("code"), email_verified: true };
     return new Response(JSON.stringify({ id_token: `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s` }));
@@ -403,6 +412,27 @@ describe("web app", () => {
     await post("/connections/google/settings", { gsc: ["https://blog.acme.io/", "sc-domain:acme.io", "sc-domain:not-mine.com"], ga4: "4123" }, cookie);
     expect((await store.connections(a.id)).google).toMatchObject({ gscSites: ["https://blog.acme.io/", "sc-domain:acme.io"], ga4PropertyId: "4123" });
     expect((await post("/connections/google/settings", { ga4: "G-ABC123" }, cookie)).status).toBe(400);
+  });
+
+  it("connects Business Profile and says why Google lists no locations, until a refresh works", async () => {
+    gbpApproved = false;
+    const { a, cookie } = await signedIn();
+    const start = await get("/connect/gbp", cookie);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state");
+    const back = await get(`/connect/gbp/callback?code=c&state=${state}`, `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`);
+    expect(back.headers.get("location")).toBe("/business?n=connected-no-list");
+    expect((await store.connections(a.id)).gbp).toMatchObject({ refreshToken: "rt-gbp", locations: [] });
+    const reason = "Business Profile answered 429: Quota exceeded";
+    expect(await (await get("/business?n=connected-no-list", cookie)).text()).toContain(reason);
+    const failed = await post("/business/refresh", {}, cookie);
+    expect(failed.status).toBe(502);
+    expect((await failed.text()).split(reason)).toHaveLength(2); // shown once
+
+    gbpApproved = true;
+    expect((await post("/business/refresh", {}, cookie)).headers.get("location")).toBe("/business?n=refreshed");
+    const page = await (await get("/business", cookie)).text();
+    expect(page).toContain("Acme Store");
+    expect(page).not.toContain(reason);
   });
 
   it("connects Instagram through Meta's business login, stores the token encrypted, and switches accounts", async () => {

@@ -127,7 +127,7 @@ export interface Connections {
   /** LinkedIn Pages: the person's sign-in (60 days, renewed when LinkedIn gives a refresh token) and every Page they're a Super admin of. */
   linkedin?: { token: string; expiresAt: string; refreshToken?: string; refreshExpiresAt?: string; pages: { id: string; name: string; vanity?: string }[]; pageId: string; connectedAt: string };
   /** Google Business Profile: its own Google sign-in (business.manage only), apart from the read-only Google connection. location is accounts/…/locations/…. */
-  gbp?: { refreshToken: string; connectedAt: string; locations: { name: string; title: string; address?: string }[]; location?: string };
+  gbp?: { refreshToken: string; connectedAt: string; locations: { name: string; title: string; address?: string }[]; location?: string; /** Why Google wouldn't list the locations, until a refresh works. */ locationsProblem?: string };
 }
 export type Service = keyof Connections;
 export const SERVICES: Service[] = ["site", "google", "bing", "clarity", "dataforseo", "pagespeed", "indexnow", "instagram", "facebook", "linkedin", "gbp"];
