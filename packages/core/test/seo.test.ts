@@ -6,6 +6,7 @@ import { FetchGate } from "./fetchGate.js";
 import { aggregateSearchRows, bingDate, crawlIssueNames } from "../src/seo/bing.js";
 import { resetBingTokenCache } from "../src/seo/bingAuth.js";
 import { DEFAULT_INDEXNOW_KEY, readSeoConfig } from "../src/seo/config.js";
+import { AUDIT_DEFAULTS, SiteAuditor, type AuditOptions } from "../src/seo/audit.js";
 import { attributes, readPage, sitemapLocs } from "../src/seo/html.js";
 import { siteUrls } from "../src/seo/indexnow.js";
 import { summarizePageSpeed } from "../src/seo/pagespeed.js";
@@ -468,6 +469,27 @@ describe("site_audit", () => {
     const o2 = out(await client.callTool({ name: "site_audit", arguments: { urls: ["https://example.com/", "https://www.shipsar.com/insights/a"], check_links: false } }));
     expect(o2.pages_read).toBe(1);
     expect(calls.some((c) => c.url.hostname === "example.com")).toBe(false);
+  });
+
+  it("follows the site's redirect to www when the account saved the address without it", async () => {
+    const http = { fetch: fakeWorld(calls), now: Date.now };
+    const audit = (o: Partial<AuditOptions> = {}) => new SiteAuditor(http, readSeoConfig({ SITE_URL: "https://shipsar.com" }), { ...AUDIT_DEFAULTS, ...o }).run();
+    const o = await audit();
+    expect(o.pages_listed).toBe(6);
+    expect(o.pages_read).toBe(4);
+    // Only the canonical that really is on the redirecting host is wrong.
+    expect(o.issues.find((i) => i.type === "canonical_wrong_host")?.pages.map((p) => p.url)).toEqual(["https://www.shipsar.com/insights/a"]);
+    expect(o.notes.join(" ")).toContain("https://shipsar.com redirects to https://www.shipsar.com");
+    const one = await audit({ urls: ["https://www.shipsar.com/services/web-development"], checkLinks: false });
+    expect(one.summary).not.toHaveProperty("canonical_wrong_host");
+  });
+
+  it("fails instead of reporting 0 issues when the sitemap can't be read, and never follows a redirect off the site", async () => {
+    const world = fakeWorld(calls);
+    const fetch: FetchLike = async (input, init) =>
+      new URL(input).pathname === "/sitemap.xml" ? new Response(null, { status: 302, headers: { location: "https://evil.example/sitemap.xml" } }) : world(input, init);
+    await expect(new SiteAuditor({ fetch, now: Date.now }, readSeoConfig({}), AUDIT_DEFAULTS).run()).rejects.toThrow(/No pages were audited.*302/);
+    expect(calls.some((c) => c.url.hostname === "evil.example")).toBe(false);
   });
 
   it("calls nothing when the gate refuses", async () => {

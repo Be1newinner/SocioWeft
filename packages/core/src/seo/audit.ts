@@ -40,7 +40,7 @@ export const ISSUE_LABELS: Record<string, string> = {
   description_too_short: "Meta description under 70 characters",
   missing_canonical: "No canonical link",
   multiple_canonicals: "More than one canonical link",
-  canonical_wrong_host: "Canonical isn't on the https www host",
+  canonical_wrong_host: "Canonical isn't on the site's main address",
   canonical_elsewhere: "Canonical points to another URL",
   no_schema: "No JSON-LD schema",
   invalid_schema: "JSON-LD that doesn't parse",
@@ -116,6 +116,8 @@ async function pool<T, R>(items: T[], size: number, keepGoing: () => boolean, fn
 export class SiteAuditor {
   private readonly hosts: Set<string>;
   private readonly started: number;
+  /** The site's main address: the configured one, or where its home page redirects (see resolveOrigin). */
+  private origin: string;
 
   constructor(
     private readonly http: SeoHttp,
@@ -124,6 +126,7 @@ export class SiteAuditor {
   ) {
     this.hosts = new Set(config.siteHosts);
     this.started = http.now();
+    this.origin = config.siteOrigin;
   }
 
   private inTime = () => this.http.now() - this.started < this.opts.timeBudgetMs;
@@ -142,7 +145,7 @@ export class SiteAuditor {
     const n = normalize(raw, base);
     if (!n || !this.isSiteUrl(n)) return null;
     const u = new URL(n);
-    const want = new URL(this.config.siteOrigin);
+    const want = new URL(this.origin);
     u.protocol = want.protocol;
     u.hostname = want.hostname;
     return u.toString();
@@ -168,12 +171,33 @@ export class SiteAuditor {
     }
   }
 
+  /** GET that follows a few redirects, each one only within the site. */
+  private async getFollowing(url: string): Promise<Fetched> {
+    let r = await this.get(url);
+    for (let hop = 0; hop < 3 && r.status >= 300 && r.status < 400 && r.location && this.isSiteUrl(r.location); hop++) r = await this.get(r.location);
+    return r;
+  }
+
+  /**
+   * Sites are often saved as example.com when they live on www.example.com (or
+   * the other way round). The address the home page ends up on is the one the
+   * sitemap and canonicals are judged against.
+   */
+  private async resolveOrigin(notes: string[]) {
+    const home = await this.getFollowing(`${this.config.siteOrigin}/`);
+    if (home.status !== 200) return;
+    const origin = new URL(home.url).origin;
+    if (origin === new URL(this.config.siteOrigin).origin) return;
+    this.origin = origin;
+    notes.push(`${this.config.siteOrigin} redirects to ${origin}, so the audit used ${origin} as the site's main address.`);
+  }
+
   /** Pages listed in the sitemap (following a sitemap index one level down). */
   async sitemapUrls(): Promise<{ urls: string[]; sitemaps: string[]; problems: string[] }> {
-    const root = `${this.config.siteOrigin}/sitemap.xml`;
+    const root = `${this.origin}/sitemap.xml`;
     const problems: string[] = [];
     const read = async (url: string) => {
-      const r = await this.get(url);
+      const r = await this.getFollowing(url);
       if (r.status !== 200 || !r.html) {
         problems.push(`${url} answered ${r.status || r.error}${r.location ? ` (redirects to ${r.location})` : ""}`);
         return { urls: [], sitemaps: [] };
@@ -199,6 +223,8 @@ export class SiteAuditor {
     const add = (type: string, url: string, detail?: string) => issues.push(detail ? { type, url, detail } : { type, url });
     const notes: string[] = [];
 
+    await this.resolveOrigin(notes);
+
     // 1. Which pages.
     let candidates: string[];
     let source: string;
@@ -210,6 +236,8 @@ export class SiteAuditor {
       source = sm.sitemaps.join(", ");
       notes.push(...sm.problems);
       candidates = sm.urls;
+      // "0 issues" on 0 pages would read as a clean site.
+      if (!candidates.length) throw new Error(`No pages were audited: no page URLs could be read from the sitemap. ${sm.problems.join(" ") || `${source} lists none.`} Give the pages in urls instead.`);
     }
     const offSite = candidates.filter((u) => !this.isSiteUrl(u));
     if (offSite.length) notes.push(`${offSite.length} URL(s) not on ${[...this.hosts].join(" or ")} were left out, e.g. ${offSite[0]}.`);
@@ -339,7 +367,7 @@ export class SiteAuditor {
     const wholeSitemap = !this.opts.urls?.length && !this.opts.pathPrefix && !crawl.skipped && listed === pages.length;
     if (wholeSitemap) {
       const inSitemap = new Set(pages.map((u) => this.siteKey(u)).filter((k): k is string => !!k));
-      const home = this.siteKey(this.config.siteOrigin);
+      const home = this.siteKey(this.origin);
       for (const url of facts.keys()) {
         const key = this.siteKey(url)!;
         if (key !== home && !inlinks.get(key)?.size) add("orphan_page", url, "0 internal links from the other pages read");
@@ -390,7 +418,7 @@ export class SiteAuditor {
     if (!f.canonical) add("missing_canonical", url);
     else {
       const canonical = normalize(f.canonical, url);
-      const want = new URL(this.config.siteOrigin);
+      const want = new URL(this.origin);
       if (!canonical) add("canonical_wrong_host", url, f.canonical);
       else {
         const c = new URL(canonical);
