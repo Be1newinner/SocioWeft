@@ -254,7 +254,9 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
   .topbar .mast-top{height:63px;padding:0 40px}
   .sidenav,.navtoggle:checked+.shell .sidenav{display:flex;flex:1 1 auto;border-bottom:0;padding:16px 12px;overflow-y:auto;overscroll-behavior:contain;min-height:0;scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
   .app .main{flex:1 1 auto;overflow-y:auto;min-height:0;scroll-padding-top:16px}
-  .sidenav form.collapse{display:block}
+  /* Collapse stays in view at the bottom, even when the links are too tall for the window. */
+  .app .sidenav,.app .shell.nav-mini .sidenav{padding-bottom:0}
+  .sidenav form.collapse{display:block;position:sticky;bottom:0;background:var(--surface);padding-bottom:12px}
   .shell.nav-mini{grid-template-columns:68px minmax(0,1fr)}
   .shell.nav-mini .side-brand{padding:0;justify-content:center}
   .shell.nav-mini .side-brand b,.shell.nav-mini .side-brand .brand span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -265,6 +267,19 @@ td .err{display:block;color:var(--bad);font-family:var(--font);font-size:12px;ma
   .shell.nav-mini .sidenav .sub{padding-left:0}
   .main{padding:20px 40px 80px}
   .heroband .hero{padding:32px 36px}
+}
+/* Shorter windows get tighter rows, so the whole menu fits and doesn't scroll. */
+@media (min-width:880px) and (max-height:980px){
+  .app .sidenav{padding-top:8px;gap:1px}
+  .app .sidenav a,.app .sidenav button.navbtn{min-height:34px;padding-top:4px;padding-bottom:4px}
+  .app .sidenav .group{padding-top:8px;padding-bottom:2px}
+  .app .sidenav form.collapse{padding-top:6px;padding-bottom:6px}
+  .app .shell.nav-mini .sidenav{padding-top:8px;padding-bottom:0}
+  .app .shell.nav-mini .sidenav a,.app .shell.nav-mini .sidenav button.navbtn{padding-top:4px;padding-bottom:4px}
+  .app .shell.nav-mini .sidenav .group{padding:4px 0 0;margin-top:4px;line-height:0}
+}
+@media (min-width:880px) and (max-height:800px){
+  .app .sidenav a,.app .sidenav button.navbtn{min-height:28px;padding-top:2px;padding-bottom:2px}
 }
 `;
 
