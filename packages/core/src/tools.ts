@@ -5,6 +5,8 @@ import { registerAiVisibilityTools, type AiVisibilityDeps } from "./aiVisibility
 import { defaultDataForSeoDeps, registerDataForSeoTools, type DataForSeoDeps } from "./dataforseoTools.js";
 import { registerDataForSeoMoreTools } from "./dataforseoMoreTools.js";
 import { currentTool, type ExternalGate } from "./gate.js";
+import type { FacebookDeps } from "./facebook/pages.js";
+import { registerFacebookTools } from "./facebookTools.js";
 import { registerGoogleTools, type GoogleDeps } from "./googleTools.js";
 import { registerInstagramTools, type InstagramDeps } from "./instagramTools.js";
 import { registerLinkBioTools, type BioDeps } from "./linkbioTools.js";
@@ -24,6 +26,8 @@ export interface Deps {
   dataforseo?: DataForSeoDeps;
   /** The account's connected Instagram (and Meta Ads, on the same sign-in). Left out, the ig_* and ads_* tools say it isn't connected. */
   instagram?: InstagramDeps;
+  /** The account's connected Facebook Pages. Left out, the fb_* tools say Facebook isn't connected. */
+  facebook?: FacebookDeps;
   /** This account's link-in-bio page and its counts. Left out, the bio_* tools say it isn't available. */
   bio?: BioDeps;
   /** The account's Google Business Profile connection. Left out, the gbp_* tools say it isn't connected. */
@@ -48,7 +52,9 @@ const INSTRUCTIONS =
   "The ig_* tools use this account's connected Instagram professional account: ig_profile, ig_media, ig_media_details, ig_stories, ig_tagged_media, ig_media_insights, ig_account_insights, ig_audience, ig_lookup, ig_hashtag_media, " +
   "ig_comments, ig_conversations and ig_messages only read. ig_comment_reply, ig_comment_post, ig_comment_hide, ig_comment_delete, ig_comments_toggle, ig_mention_reply, ig_send_message and ig_publish act as that account " +
   "(publicly, or in someone's Direct messages) and default to dry_run: true; show the user exactly what would happen and send dry_run: false only once they agree. " +
-  "The ads_* tools use the same Meta sign-in for Meta (Facebook and Instagram) ads: ads_accounts, ads_campaigns, ads_adsets, ads_ads, ads_insights, ads_audiences, ads_targeting_search and ads_preview only read. " +
+  "The fb_* tools use this account's connected Facebook Pages (fb_pages lists them; page_id picks one): fb_pages, fb_page_profile, fb_posts, fb_post_insights, fb_page_insights and fb_comments only read. " +
+  "fb_publish, fb_post_update, fb_post_delete, fb_comment_reply, fb_comment_hide and fb_comment_delete act publicly as the Page and default to dry_run: true; show the user the Page and exactly what would happen, and send dry_run: false only once they agree. " +
+  "The ads_* tools use the same Meta sign-in as Instagram for Meta (Facebook and Instagram) ads: ads_accounts, ads_campaigns, ads_adsets, ads_ads, ads_insights, ads_audiences, ads_targeting_search and ads_preview only read. " +
   "ads_create_campaign, ads_create_adset, ads_create_ad, ads_update and ads_set_status default to dry_run: true; new campaigns, ad sets and ads are always created paused. " +
   "Turning anything ACTIVE or raising a budget spends the ad account's money: say the amount and currency and wait for the user's yes before dry_run: false. Ads money is in the currency's smallest unit (cents, paise). " +
   "ig_competitors and ig_competitor_history read the rival Instagram accounts this account tracks, from daily snapshots saved by the app (followers, growth, engagement, latest posts); " +
@@ -57,7 +63,7 @@ const INSTRUCTIONS =
   "ai_visibility reads this account's saved AI visibility checks (how often ChatGPT, Gemini and Google AI Overviews name the brand for its tracked prompts) and is free; " +
   "ai_visibility_prompts adds or removes tracked prompts in this app's list, spends nothing now, and tracking is turned on only on the dashboard.";
 
-/** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram and Meta Ads. */
+/** The external MCP: Google, Bing, PageSpeed and CrUX, IndexNow, site audit, Clarity, DataForSEO, Instagram, Facebook Pages and Meta Ads. */
 export function buildServer(deps: Deps): McpServer {
   const server = new McpServer({ name: "socioweft", version: "0.5.0" }, { instructions: INSTRUCTIONS });
 
@@ -72,6 +78,7 @@ export function buildServer(deps: Deps): McpServer {
   registerDataForSeoTools(server, deps.gate, dataforseo);
   registerDataForSeoMoreTools(server, deps.gate, dataforseo);
   registerInstagramTools(server, deps.gate, deps.instagram ?? {});
+  registerFacebookTools(server, deps.gate, deps.facebook ?? {});
   registerMetaAdsTools(server, deps.gate, deps.instagram ?? {});
   registerLinkBioTools(server, deps.gate, deps.bio);
   registerGbpTools(server, deps.gate, deps.gbp ?? {});

@@ -181,6 +181,7 @@ once the main app's project uses Root Directory `apps/web`.
    | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Step 3 |
    | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Step 4 |
    | `META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID` | Step 4 (Meta app) |
+   | `META_FB_CONFIG_ID` | Optional: the Facebook Pages login configuration ([Facebook Pages](#facebook-pages)) |
    | `META_WEBHOOK_VERIFY_TOKEN` | Any long random string; the same Verify Token goes in the Meta app's Webhooks settings ([Instagram automation](#instagram-automation)) |
    | `CRON_SECRET` | Protects `/api/automation-cron` (follow-ups and queued DMs) and `/api/cron/competitors` (daily competitor snapshots) and `/api/cron/reports` (weekly reports and SEO alerts; required for those, at least 16 characters). Vercel Cron sends it as `Authorization: Bearer` by itself |
    | `IG_AUTOMATION_HOURLY_LIMIT` | Optional: comment flows started per Instagram account per hour, default 190 |
@@ -697,6 +698,31 @@ doesn't reach go first the next day. Every send, check and failure shows in that
 account's activity log as "Reports & alerts". On a Hobby plan without Fluid
 Compute the limit is 60 seconds: lower `maxDuration` and `CRON_MAX_SECONDS` in
 `packages/core/src/reports/cron.ts` to match.
+
+## Facebook Pages
+
+Settings > Connections > Facebook Pages connects the Pages a person manages,
+for the `fb_*` tools: posts, comments and insights; publishing or scheduling
+text, links, photos and videos; editing and deleting posts; replying to, hiding
+and deleting comments. Everything that changes something defaults to
+`dry_run: true`. It is separate from the Instagram connection, and only the
+Pages' own tokens are kept (encrypted), not the person's.
+
+**Set it up in the Meta app** (the one behind `META_APP_ID`):
+
+1. Use case "Manage everything on your Page": add `pages_manage_posts`,
+   `pages_manage_engagement`, `pages_read_user_content` and `read_insights`.
+2. Facebook Login for Business > Configurations > Create: General, **User
+   access token**, with those four plus `pages_show_list`,
+   `pages_read_engagement` and `business_management`. Its id is
+   `META_FB_CONFIG_ID`.
+3. Facebook Login for Business > Settings > Valid OAuth Redirect URIs: add
+   `<DASHBOARD_URL>/connect/facebook/callback`.
+4. People without a role on the app can connect only once App Review grants
+   Advanced Access to those permissions.
+
+Facebook gives insights only for Pages with 100 or more likes, and lets an app
+edit only the posts it published itself.
 
 ## Competitor tracking
 

@@ -430,6 +430,8 @@ export interface HomeView {
   googleReady: boolean;
   /** The server's Meta app is set up, so accounts can connect Instagram. */
   metaReady?: boolean;
+  /** The server's Facebook Pages login configuration is set up, so accounts can connect Facebook. */
+  facebookReady?: boolean;
   newToken?: { name: string; token: string } | null;
   /** Weekly report and SEO alert settings (reports.ts). */
   reports?: ReportsView;
@@ -541,6 +543,7 @@ function services(v: HomeView): ServiceView[] {
           : `<p>Set <a href="#site">your website</a> first. A key then appears here for your site to serve.</p>`,
     },
     instagramView(v),
+    facebookView(v),
   ];
 }
 
@@ -577,6 +580,32 @@ function instagramView(v: HomeView): ServiceView {
   };
 }
 
+function facebookView(v: HomeView): ServiceView {
+  const fb = v.connections.facebook;
+  const base = { id: "facebook", title: "Facebook Pages", short: "Facebook", tools: "fb_*" };
+  if (!v.facebookReady && !fb) return { ...base, lamp: "off", label: "Not available", body: `<p>Not available on this server yet (its Facebook login configuration isn't set up).</p>` };
+  const hint = `<p class="note">If Instagram is connected too, keep its Page ticked when Meta asks.</p>`;
+  if (!fb) {
+    return {
+      ...base,
+      lamp: "off",
+      label: "Not connected",
+      body: `<p>Posts, comments and insights of the Pages you manage; publishing, scheduling, replies and deleting are always shown to you first as a dry run.</p>${hint}<div class="row"><a class="btn primary" href="/connect/facebook">Connect Facebook</a></div>`,
+    };
+  }
+  const chosen = fb.pages.find((p) => p.id === fb.pageId);
+  const picker =
+    fb.pages.length > 1
+      ? `<form method="post" action="/connections/facebook/settings"><div class="fields">${field("Page the tools use by default", `<select name="page">${fb.pages.map((p) => `<option value="${esc(p.id)}"${p.id === fb.pageId ? " selected" : ""}>${esc(p.name)}</option>`).join("")}</select>`)}<button class="btn" type="submit">Save</button></div></form>`
+      : "";
+  return {
+    ...base,
+    lamp: "on",
+    label: "Connected",
+    body: `<p>${fb.pages.length === 1 ? "1 Page" : `${fb.pages.length} Pages`} connected, ${esc(when(fb.connectedAt))}. The tools use <strong>${esc(chosen?.name ?? "")}</strong>${fb.pages.length > 1 ? " unless you name another" : ""}. To add or remove Pages, reconnect.</p>${hint}${picker}<div class="row"><a class="btn" href="/connect/facebook">Reconnect Facebook</a>${removeButton("facebook")}</div>`,
+  };
+}
+
 function connectionsSection(list: ServiceView[]): string {
   const bays = list
     .map(
@@ -593,7 +622,7 @@ export function homePage(v: HomeView): string {
   const view: HomeTab = v.view ?? "dashboard";
   const site = v.connections.site;
   const list = services(v);
-  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram"].includes(s.id));
+  const keyed = list.filter((s) => ["google", "bing", "clarity", "dataforseo", "pagespeed", "instagram", "facebook"].includes(s.id));
   const live = keyed.filter((s) => s.lamp === "on").length;
   const activeTokens = v.tokens.filter((t) => !t.revokedAt).length;
 
@@ -764,6 +793,6 @@ export function appShell(o: { account: Account; active: NavItem; title: string; 
       <span class="group" id="nav-automation">Automation</span>${item("automation-instagram", "/automation/instagram", "Instagram", "sub")}${item("automation-scheduler", "/automation/instagram/scheduler", "Post scheduler", "sub")}${item("automation-inbox", "/automation/instagram/inbox", "Inbox", "sub")}
       <span class="group" id="nav-insights">Insights</span>${item("competitors", "/competitors", "Competitors", "sub")}${item("reports-conversions", "/conversions", "Post conversions", "sub")}${item("ai-visibility", "/ai-visibility", "AI visibility", "sub")}`,
     main: o.main,
-    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram and Meta Ads, in Claude. <a href="/about">What SocioWeft does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
+    foot: `<p class="foot">Search Console, Analytics, Bing, PageSpeed, Clarity, IndexNow, DataForSEO, Instagram, Facebook Pages and Meta Ads, in Claude. <a href="/about">What SocioWeft does</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a> · <a href="/data-deletion">Data deletion</a> · <a href="/contact">Contact</a></p>`,
   });
 }

@@ -99,9 +99,9 @@ export function privacyPage(o: LegalOpts): string {
 
 <h2>Data from your connected services</h2>
 <p>When you or your AI client calls a tool, we fetch the answer from the service you connected (for example your Search Console clicks, your GA4 report, your Instagram comments or Direct messages, or your Meta ad results) and pass it straight back to that client. We don't keep these answers, sell them, use them for advertising, or use them to train models. Your AI client (for example Claude, under your own account with its provider) receives what the tools return, under that provider's terms.</p>
-<p>Tools that change something (publishing to Instagram, replying to or hiding comments, sending a Direct message, submitting URLs to search engines, creating or turning on Meta ads) run only when the request says so, and default to a dry run that changes nothing.</p>
+<p>Tools that change something (publishing to Instagram or a Facebook Page, editing or deleting Page posts, replying to or hiding comments, sending a Direct message, submitting URLs to search engines, creating or turning on Meta ads) run only when the request says so, and default to a dry run that changes nothing.</p>
 <p><b>Google:</b> SocioWeft's use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy" rel="noopener">Google API Services User Data Policy</a>, including the Limited Use requirements. We ask only for read-only access to Search Console and Analytics, and refuse broader access.</p>
-<p><b>Meta (Instagram and Facebook):</b> we use the permissions you grant when you connect (your Instagram professional account's profile, media, insights, comments, messages and publishing, and your ad accounts) only to run the tools you call, and we follow the Meta Platform Terms.</p>
+<p><b>Meta (Instagram and Facebook):</b> we use the permissions you grant when you connect (your Instagram professional account's profile, media, insights, comments, messages and publishing, the Facebook Pages you pick with their posts, comments and insights, and your ad accounts) only to run the tools you call, and we follow the Meta Platform Terms.</p>
 
 <h2>Who else handles data</h2>
 <ul>

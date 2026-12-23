@@ -73,6 +73,13 @@ export const SERVICES: Service[] = [
     access: ["read", "dry"],
   },
   {
+    name: "Facebook Pages",
+    color: "#1877f2",
+    what: "Your Pages' posts, comments and insights. Publish or schedule text, links, photos and videos, edit or delete posts, and reply to, hide or delete comments, after a dry run.",
+    tools: ["fb_pages", "fb_page_profile", "fb_posts", "fb_post_insights", "fb_page_insights", "fb_comments", "fb_publish", "fb_post_update", "fb_post_delete", "fb_comment_reply", "fb_comment_hide", "fb_comment_delete"],
+    access: ["read", "dry"],
+  },
+  {
     name: "Meta Ads",
     color: "#4a7cff",
     what: "Ad accounts, campaigns, ad sets, ads and their results by day, age, place or placement. Create paused campaigns and boost Instagram posts after a dry run.",

@@ -7,6 +7,7 @@ import { normalEmail, validEmail, type Account, type Connections, type ExternalS
 import type { FetchLike } from "../gate.js";
 import { GoogleAccountAuth, GoogleClient } from "../google/auth.js";
 import { listSites } from "../google/searchConsole.js";
+import { facebookConnect } from "../facebook/pages.js";
 import { metaAuthUrl, metaConnect } from "../instagram/graph.js";
 import { checkAuthorize, formActionSource, handleOAuthApi } from "../oauth/server.js";
 import { handleSchedulerInbox } from "./schedulerInbox.js";
@@ -89,6 +90,8 @@ const NOTICES: Record<string, string> = {
   googlesaved: "Google settings saved.",
   instagram: "Instagram connected. The tools use the account picked below.",
   igsaved: "Instagram account saved.",
+  facebook: "Facebook connected. The tools use the Page picked below unless you name another.",
+  fbsaved: "Facebook Page saved.",
   refreshed: "Property list refreshed.",
   verified: "Email confirmed. Sign in to start.",
   reset: "Password changed. Sign in with it.",
@@ -109,6 +112,8 @@ const NOTICE_PAGE: Record<string, string> = {
   googlesaved: "/settings",
   instagram: "/settings",
   igsaved: "/settings",
+  facebook: "/settings",
+  fbsaved: "/settings",
   refreshed: "/settings",
   reports: "/settings",
   reportsent: "/settings",
@@ -235,6 +240,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const setupProblem = !config.sessionSecret ? "This server isn't finished: SESSION_SECRET (32+ characters) is missing, so nobody can sign in yet." : null;
   const googleReady = Boolean(config.google && config.publicUrl && !setupProblem);
   const metaReady = Boolean(config.meta && config.publicUrl && !setupProblem);
+  const facebookReady = Boolean(config.metaPages && config.publicUrl && !setupProblem);
   const emailReady = Boolean(mailer && !setupProblem);
   const authOpts = { googleReady, emailReady, setupProblem };
 
@@ -389,7 +395,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   const startGoogle = (flow: GoogleFlow, extraCookies: string[] = [], state = randomBytes(24).toString("base64url")) => {
     return redirect(res, googleAuthUrl(config, flow, state), { "set-cookie": [cookie(config, STATE_COOKIE, `${flow}.${state}`, 600), ...extraCookies] });
   };
-  const stateOk = (flow: GoogleFlow | "instagram") => {
+  const stateOk = (flow: GoogleFlow | "instagram" | "facebook") => {
     const got = `${flow}.${query.get("state") ?? ""}`;
     const want = cookies[STATE_COOKIE] ?? "";
     return got.length === want.length && want.startsWith(`${flow}.`) && timingSafeEqual(Buffer.from(got), Buffer.from(want));
@@ -495,7 +501,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     return html(
       res,
       status,
-      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, allowUrlTokens: config.allowUrlTokens !== false, reports, overview, notice: NOTICES[query.get("n") ?? ""], ...extra }),
+      homePage({ view: tabOf(route), account, mcpUrl: `${base}/mcp`, tokens, apps, log, connections, googleReady, metaReady, facebookReady, allowUrlTokens: config.allowUrlTokens !== false, reports, overview, notice: NOTICES[query.get("n") ?? ""], ...extra }),
     );
   };
   const saved = async <S extends keyof Connections>(service: S, value: Connections[S], n = "saved") => {
@@ -610,7 +616,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     if (!val("apiKey")) return home({ error: "Paste the Google API key." }, 400);
     return saved("pagespeed", { apiKey: val("apiKey") });
   }
-  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed|instagram)\/remove$/.exec(route);
+  const removeMatch = /^connections\/(google|bing|clarity|dataforseo|pagespeed|instagram|facebook)\/remove$/.exec(route);
   if (removeMatch && method === "POST") {
     await store.removeConnection(account.id, removeMatch[1] as keyof Connections);
     await store.log(account.id, { who, tool: null, resource: "settings", target: `connection ${removeMatch[1]}`, outcome: "applied", params: { removed: true } });
@@ -620,7 +626,7 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
   // Google connection.
   const listGoogleSites = deps.listGoogleSites ?? (googleReady ? defaultListGoogleSites(config) : null);
   // These GETs change the workspace's connections, so the role check that guards POSTs applies to them too.
-  if (/^connect\/(google|instagram)(\/callback)?$/.test(route) && role === "viewer") return home({ error: "You're a viewer in this workspace, so you can't change its connections." }, 403);
+  if (/^connect\/(google|instagram|facebook)(\/callback)?$/.test(route) && role === "viewer") return home({ error: "You're a viewer in this workspace, so you can't change its connections." }, 403);
   // The OAuth state names the workspace the flow started in; a callback that lands while another one is selected is refused.
   const connectState = () => `${account.id}~${randomBytes(24).toString("base64url")}`;
   const sameWorkspace = () => (query.get("state") ?? "").startsWith(`${account.id}~`);
@@ -688,6 +694,36 @@ export async function handleDashboard(req: IncomingMessage, res: ServerResponse,
     const pick = ig.accounts.find((x) => x.id === val("ig", 40));
     if (!pick) return home({ error: "Pick one of the Instagram accounts listed." }, 400);
     return saved("instagram", { ...ig, igUserId: pick.id, username: pick.username }, "igsaved");
+  }
+
+  // Facebook Pages connection (the same Meta app with its Facebook Pages login configuration).
+  const fbRedirect = `${config.publicUrl}/connect/facebook/callback`;
+  if (route === "connect/facebook" && method === "GET") {
+    if (!facebookReady) return redirect(res, "/");
+    const state = connectState();
+    return redirect(res, metaAuthUrl(config.metaPages!, fbRedirect, state), { "set-cookie": cookie(config, STATE_COOKIE, `facebook.${state}`, 600) });
+  }
+  if (route === "connect/facebook/callback" && method === "GET") {
+    if (!facebookReady || !stateOk("facebook") || !sameWorkspace()) return home({ error: "The Facebook connection expired or came from somewhere else. Try again." }, 400);
+    if (query.get("error")) return home({ error: "Facebook wasn't connected: the sign-in was cancelled or not allowed." }, 400);
+    try {
+      const pages = await facebookConnect(config.metaPages!, fbRedirect, query.get("code") ?? "", deps.fetch);
+      const before = (await store.connections(account.id)).facebook;
+      const pick = pages.find((p) => p.id === before?.pageId) ?? pages[0];
+      await store.setConnection(account.id, "facebook", { pages, pageId: pick.id, connectedAt: new Date().toISOString() });
+      await store.log(account.id, { who, tool: null, resource: "settings", target: "connection facebook", outcome: "applied", params: { pages: pages.map((p) => p.name) } });
+      return redirect(res, done("facebook"), { "set-cookie": cookie(config, STATE_COOKIE, "", 0) });
+    } catch (e) {
+      console.error("Facebook connect failed:", e);
+      return home({ error: `Facebook wasn't connected: ${(e as Error).message}` }, 400);
+    }
+  }
+  if (route === "connections/facebook/settings" && method === "POST") {
+    const fb = (await store.connections(account.id)).facebook;
+    if (!fb) return home({ error: "Connect Facebook first." }, 400);
+    const pick = fb.pages.find((p) => p.id === val("page", 40));
+    if (!pick) return home({ error: "Pick one of the Facebook Pages listed." }, 400);
+    return saved("facebook", { ...fb, pageId: pick.id }, "fbsaved");
   }
 
   // Upload buttons for images (src/media/uploadScript.ts): a signed upload link for this workspace, or for the site (owners only).

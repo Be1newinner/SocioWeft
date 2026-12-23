@@ -247,7 +247,7 @@ describe("web app", () => {
       if (u.pathname.endsWith("/oauth/access_token"))
         return new Response(JSON.stringify(u.searchParams.get("grant_type") === "fb_exchange_token" ? { access_token: "long-tok", expires_in: 5_184_000 } : { access_token: "short-tok" }));
       if (u.pathname.endsWith("/me/accounts"))
-        return new Response(JSON.stringify({ data: [{ name: "Acme Page", instagram_business_account: { id: "1784", username: "acme" } }, { name: "No IG" }, { name: "Acme Shop", instagram_business_account: { id: "1785", username: "acme.shop" } }] }));
+        return new Response(JSON.stringify({ data: [{ id: "501", access_token: "page-tok-1", name: "Acme Page", instagram_business_account: { id: "1784", username: "acme" } }, { name: "No IG" }, { id: "502", access_token: "page-tok-2", name: "Acme Shop", instagram_business_account: { id: "1785", username: "acme.shop" } }] }));
     }
     const body = new URLSearchParams(String(init?.body));
     if (body.get("redirect_uri")!.endsWith("/connect/google/callback")) return new Response(JSON.stringify({ refresh_token: "rt-1", scope: GOOGLE_SCOPES.join(" ") }));
@@ -268,7 +268,7 @@ describe("web app", () => {
           form[k] = had === undefined ? v : Array.isArray(had) ? [...had, v] : [had, v];
         }
       }
-      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, meta: { appId: "mapp", appSecret: "msecret", configId: "mcfg" }, secureCookies: false };
+      const config: DashboardConfig = { publicUrl: origin, sessionSecret: SECRET, google: { clientId: "cid", clientSecret: "cs" }, meta: { appId: "mapp", appSecret: "msecret", configId: "mcfg" }, metaPages: { appId: "mapp", appSecret: "msecret", configId: "fbcfg" }, secureCookies: false };
       await handleDashboard(req, res, form, { store, config, mailer, fetch: googleFetch, listGoogleSites: async () => ["sc-domain:acme.io", "https://blog.acme.io/"] });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -427,6 +427,30 @@ describe("web app", () => {
     expect((await post("/connections/instagram/settings", { ig: "999" }, cookie)).status).toBe(400);
     await post("/connections/instagram/remove", {}, cookie);
     expect((await store.connections(a.id)).instagram).toBeUndefined();
+  });
+
+  it("connects Facebook Pages with their own login, keeps only Page tokens, and switches Pages", async () => {
+    const { a, cookie } = await signedIn();
+    expect(await (await get("/settings", cookie)).text()).toContain("Connect Facebook");
+    const start = await get("/connect/facebook", cookie);
+    const auth = new URL(start.headers.get("location")!);
+    expect(auth.searchParams.get("config_id")).toBe("fbcfg");
+    expect(auth.searchParams.get("redirect_uri")).toBe(`${origin}/connect/facebook/callback`);
+    const both = `${cookie}; ${start.headers.get("set-cookie")!.split(";")[0]}`;
+    const state = auth.searchParams.get("state");
+    expect((await get(`/connect/facebook/callback?code=c&state=wrong`, both)).status).toBe(400);
+    // A state from the Facebook flow doesn't finish the Instagram one.
+    expect((await get(`/connect/instagram/callback?code=c&state=${state}`, both)).status).toBe(400);
+    expect((await get(`/connect/facebook/callback?code=c&state=${state}`, both)).headers.get("location")).toBe("/settings?n=facebook");
+    const fb = (await store.connections(a.id)).facebook!;
+    expect(fb).toMatchObject({ pageId: "501", pages: [{ id: "501", token: "page-tok-1" }, { id: "502", token: "page-tok-2" }] });
+    expect(JSON.stringify(fb)).not.toContain("long-tok");
+    expect(await (await get("/settings", cookie)).text()).not.toContain("page-tok");
+    await post("/connections/facebook/settings", { page: "502" }, cookie);
+    expect((await store.connections(a.id)).facebook!.pageId).toBe("502");
+    expect((await post("/connections/facebook/settings", { page: "999" }, cookie)).status).toBe(400);
+    await post("/connections/facebook/remove", {}, cookie);
+    expect((await store.connections(a.id)).facebook).toBeUndefined();
   });
 
   it("runs the OAuth flow: discovery, registration, sign-in, consent, PKCE code, rotating refresh tokens", async () => {

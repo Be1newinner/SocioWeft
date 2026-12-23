@@ -217,7 +217,7 @@ export const FAQS: Faq[] = [
   { q: "Do I need to know how to code?", a: "No. You sign up, connect your accounts with a few clicks, and use the dashboard. Connecting Claude is copying one address into Claude's settings." },
   {
     q: "Which accounts can I connect?",
-    a: "Instagram professional accounts (Business or Creator, through Facebook), Meta ads, Google Search Console, Google Analytics, Bing Webmaster Tools, Microsoft Clarity, PageSpeed and DataForSEO for keyword data.",
+    a: "Instagram professional accounts (Business or Creator, through Facebook), Facebook Pages, Meta ads, Google Search Console, Google Analytics, Bing Webmaster Tools, Microsoft Clarity, PageSpeed and DataForSEO for keyword data.",
   },
   {
     q: "Will it post or reply without asking me?",

@@ -49,17 +49,21 @@ export class GraphError extends Error {
   }
 }
 
-const EXPIRED = "Instagram's sign-in has expired or was removed. On the settings page, Connections > Instagram, press Reconnect Instagram.";
+/** Which connection a call runs on, for error messages. */
+export type MetaService = "Instagram" | "Facebook";
+
+const expired = (service: MetaService) =>
+  `${service}'s sign-in has expired or was removed. On the settings page, Connections > ${service === "Facebook" ? "Facebook Pages" : service}, press Reconnect ${service}.`;
 
 /** Proves the call comes from this app's server (Meta's "Require App Secret" setting). */
 export const appSecretProof = (token: string, appSecret: string) => createHmac("sha256", appSecret).update(token).digest("hex");
 
-async function answer<T>(res: Response): Promise<T> {
+async function answer<T>(res: Response, service: MetaService = "Instagram"): Promise<T> {
   const body = (await res.json().catch(() => ({}))) as { error?: { message?: string; code?: number; error_user_msg?: string } } & T;
   if (!res.ok || body.error) {
     const e = body.error ?? {};
-    if (e.code === 190) throw new GraphError(EXPIRED, res.status, 190);
-    throw new GraphError(`Instagram refused: ${e.error_user_msg ?? e.message ?? `HTTP ${res.status}`}`, res.status, e.code);
+    if (e.code === 190) throw new GraphError(expired(service), res.status, 190);
+    throw new GraphError(`${service} refused: ${e.error_user_msg ?? e.message ?? `HTTP ${res.status}`}`, res.status, e.code);
   }
   return body;
 }
@@ -77,10 +81,24 @@ export function metaAuthUrl(app: MetaApp, redirectUri: string, state: string): s
   return u.toString();
 }
 
-/**
- * Trades the sign-in code for a long-lived user token (about 60 days) and
- * lists the Instagram professional accounts it can reach.
- */
+/** Trades the sign-in code for a long-lived user token (about 60 days). */
+export async function exchangeCode(app: MetaApp, redirectUri: string, code: string, fetchImpl: FetchLike, service: MetaService): Promise<{ token: string; expiresIn?: number }> {
+  const tokenUrl = (params: Record<string, string>) => {
+    const u = new URL(`${GRAPH}/oauth/access_token`);
+    for (const [k, v] of Object.entries({ client_id: app.appId, client_secret: app.appSecret, ...params })) u.searchParams.set(k, v);
+    return u.toString();
+  };
+  const timeout = () => ({ signal: AbortSignal.timeout(15_000) });
+  const short = await answer<{ access_token?: string }>(await fetchImpl(tokenUrl({ redirect_uri: redirectUri, code }), timeout()), service);
+  if (!short.access_token) throw new Error("Meta sent no access token.");
+  const long = await answer<{ access_token?: string; expires_in?: number }>(
+    await fetchImpl(tokenUrl({ grant_type: "fb_exchange_token", fb_exchange_token: short.access_token }), timeout()),
+    service,
+  );
+  return { token: long.access_token ?? short.access_token, expiresIn: long.expires_in };
+}
+
+/** Signs in and lists the Instagram professional accounts the token can reach. */
 export async function metaConnect(
   app: MetaApp,
   redirectUri: string,
@@ -88,25 +106,14 @@ export async function metaConnect(
   fetchImpl: FetchLike = fetch,
   now = Date.now(),
 ): Promise<{ token: string; expiresAt: string | null; accounts: IgAccount[] }> {
-  const tokenUrl = (params: Record<string, string>) => {
-    const u = new URL(`${GRAPH}/oauth/access_token`);
-    for (const [k, v] of Object.entries({ client_id: app.appId, client_secret: app.appSecret, ...params })) u.searchParams.set(k, v);
-    return u.toString();
-  };
-  const timeout = () => ({ signal: AbortSignal.timeout(15_000) });
-  const short = await answer<{ access_token?: string }>(await fetchImpl(tokenUrl({ redirect_uri: redirectUri, code }), timeout()));
-  if (!short.access_token) throw new Error("Meta sent no access token.");
-  const long = await answer<{ access_token?: string; expires_in?: number }>(
-    await fetchImpl(tokenUrl({ grant_type: "fb_exchange_token", fb_exchange_token: short.access_token }), timeout()),
-  );
-  const token = long.access_token ?? short.access_token;
+  const { token, expiresIn } = await exchangeCode(app, redirectUri, code, fetchImpl, "Instagram");
   const accounts = await listIgAccounts(new GraphClient(token, app.appSecret, fetchImpl));
   if (!accounts.length) {
     throw new Error(
       "No Instagram professional account came with that sign-in. The Instagram account must be a Business or Creator account linked to a Facebook Page you manage, and you must tick it (and its Page) when Meta asks.",
     );
   }
-  return { token, expiresAt: long.expires_in ? new Date(now + long.expires_in * 1000).toISOString() : null, accounts };
+  return { token, expiresAt: expiresIn ? new Date(now + expiresIn * 1000).toISOString() : null, accounts };
 }
 
 export async function listIgAccounts(client: GraphClient): Promise<IgAccount[]> {
@@ -127,6 +134,7 @@ export class GraphClient {
     private readonly token: string,
     private readonly appSecret: string | null,
     private readonly fetchImpl: FetchLike = fetch,
+    private readonly service: MetaService = "Instagram",
   ) {}
 
   private url(path: string, params: Record<string, string | undefined>): string {
@@ -138,17 +146,17 @@ export class GraphClient {
 
   async get<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T> {
     const res = await this.fetchImpl(this.url(path, params), { headers: { authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(20_000) });
-    return answer<T>(res);
+    return answer<T>(res, this.service);
   }
 
   /** The same client signed in with another token (a Page's own token, for Instagram messaging). */
   withToken(token: string): GraphClient {
-    return new GraphClient(token, this.appSecret, this.fetchImpl);
+    return new GraphClient(token, this.appSecret, this.fetchImpl, this.service);
   }
 
   async delete<T>(path: string, params: Record<string, string | undefined> = {}): Promise<T> {
     const res = await this.fetchImpl(this.url(path, params), { method: "DELETE", headers: { authorization: `Bearer ${this.token}` }, signal: AbortSignal.timeout(20_000) });
-    return answer<T>(res);
+    return answer<T>(res, this.service);
   }
 
   async post<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
@@ -160,6 +168,6 @@ export class GraphClient {
       body: body.toString(),
       signal: AbortSignal.timeout(20_000),
     });
-    return answer<T>(res);
+    return answer<T>(res, this.service);
   }
 }
